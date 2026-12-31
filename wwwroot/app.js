@@ -8,6 +8,7 @@ import { readPSD } from './psd.js';
 import { play, setSounds, sounds } from './sound.js';
 import { receive, refuse } from './upload.js';
 import { $, ask, button, check, fieldInput, h, icon, iconButton, lang, menu, section, seg, select, setLang, store, t } from './ui.js';
+import { parseManifest, shouldRollbackUpdate, useInstaller } from './update.js';
 
 const hex = (c) => '#' + c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
 const count = (n, k) => (lang === 'ar' ? `${t(k)}: ${n}` : `${n} ${n === 1 ? t(k).slice(0, -1) : t(k)}`);
@@ -104,9 +105,11 @@ const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e)
 
 const token = document.querySelector('meta[name=token]').content;
 const hasWindowsHost = token !== '__TOKEN__';
-async function api(path, body) {
+const hasAndroidHost = typeof window.VectorAiNative?.checkUpdate === 'function';
+const hasNativeUpdater = hasWindowsHost || hasAndroidHost;
+async function api(path, body, method = body ? 'POST' : 'GET') {
   if (!hasWindowsHost) throw new Error('This feature is only available in the Windows desktop host.');
-  const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': token }, body });
+  const r = await fetch('/api/' + path, { method, headers: { 'X-Token': token }, body });
   if (!r.ok) throw new Error((await r.text()) || r.status);
   return r;
 }
@@ -893,6 +896,7 @@ function renderSettings() {
     check('showGrid', S.grid, setGrid),
     check('sounds', sounds, setSounds),
     check('updates', store.get('updates', true), setUpdates), h('p', { class: 'hint' }, t('updatesText')),
+    hasNativeUpdater ? button('resetBundled', t('resetBundled'), guard(resetBundle)) : null,
     h('h3', {}, t('aiSettings')),
     select('provider', [['gemini', 'gemini'], ['openai', 'openAiCompat']], provider, (value) => { store.set('aiProvider', value); renderSettings(); }),
     fieldInput('apiKey', 'aiKey', { type: 'password', dir: 'ltr', value: config.apiKey, autocomplete: 'off', spellcheck: 'false', onchange: (e) => { store.set('aiKey', e.target.value.trim()); } }),
@@ -909,21 +913,98 @@ function renderSettings() {
     h('h3', {}, t('shortcuts')), h('dl', {}, ...KEYS.map(([k, v]) => h('div', {}, h('dt', {}, t(k === 'selectTip2' ? 'select' : k)), h('dd', { dir: 'ltr' }, h('kbd', {}, v))))));
 }
 function setUpdates(v) { store.set('updates', v); $('newVersion').hidden = true; checkVersion(); }
+let currentUpdate = null;
+async function releaseInfo() {
+  if (hasWindowsHost) return api('update/check').then((r) => r.json());
+  if (hasAndroidHost) {
+    const info = JSON.parse(window.VectorAiNative.checkUpdate());
+    if (info.error) throw new Error(info.error);
+    return info;
+  }
+  const response = await fetch('https://api.github.com/repos/Gainopia/vector-ai/releases/latest', {
+    headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', credentials: 'omit',
+    referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
+  const release = await response.json();
+  return { version: String(release.tag_name || '').replace(/^v/, ''), requiresInstaller: true, notes: release.body || '' };
+}
+function showUpdate(info, manifest) {
+  currentUpdate = { ...info, manifest };
+  const canApply = !useInstaller(manifest, hasNativeUpdater);
+  $('newNumber').textContent = info.version;
+  $('newVersionText').textContent = t(canApply ? 'newVersionText' : 'installerRequired');
+  $('updateNotes').textContent = String(info.notes || '').slice(0, 500);
+  $('updateNotes').hidden = !$('updateNotes').textContent;
+  $('btnApplyUpdate').hidden = !canApply;
+  $('btnGet').classList.toggle('primary', !canApply);
+  $('newVersion').hidden = false;
+}
+async function resetBundle() {
+  if (!(await ask(t('resetBundledConfirm'), t('resetBundled')))) return;
+  if (hasWindowsHost) await api('update/reset', null, 'POST');
+  else resetAndroidBundle();
+  await reloadBundle();
+}
+function resetAndroidBundle() {
+  const result = JSON.parse(window.VectorAiNative.resetToBundled());
+  if (!result.ok) throw new Error(result.error || 'Could not reset the web bundle.');
+}
+async function clearBundleCaches() {
+  if (!hasAndroidHost || !('caches' in window)) return;
+  const keys = await caches.keys();
+  await Promise.all(keys.filter((key) => key.startsWith('vector-ai-core-')).map((key) => caches.delete(key)));
+}
+async function reloadBundle() {
+  await clearBundleCaches();
+  location.reload();
+}
+async function rollbackAfterFailedUpdate() {
+  if (!shouldRollbackUpdate(true, false)) return;
+  if (hasWindowsHost) await api('update/reset', null, 'POST');
+  else resetAndroidBundle();
+}
+async function applyUpdate() {
+  if (!currentUpdate || useInstaller(currentUpdate.manifest, hasNativeUpdater)) return;
+  if (unsaved()) {
+    if (!(await ask(t('loseEdits'), t('discard')))) return;
+    S.saved = E.objects; S.edited = false; E.edited = false;
+  }
+  $('btnApplyUpdate').disabled = true;
+  try {
+    if (hasWindowsHost) await api('update/install', null, 'POST');
+    else {
+      const result = JSON.parse(window.VectorAiNative.installUpdate());
+      if (!result.ok) throw new Error(result.error || 'Update installation failed.');
+    }
+    await reloadBundle();
+  } catch (error) {
+    try { await rollbackAfterFailedUpdate(); } catch (rollbackError) { console.error('Could not restore the bundled UI:', rollbackError); }
+    currentUpdate = { ...currentUpdate, manifest: null, requiresInstaller: true, installFailed: true };
+    $('newVersionText').textContent = t('updateFailed');
+    $('btnApplyUpdate').hidden = true;
+    $('btnApplyUpdate').disabled = false;
+    $('btnGet').classList.add('primary');
+    toast(t('updateFailed'));
+    console.error('Could not install web bundle:', error);
+  }
+}
 // Requests public release metadata only. Without a connection no update notice is shown.
 async function checkVersion() {
-  const mine = document.querySelector('meta[name=version]').content, plain = /^\d+\.\d+\.\d+$/;
+  const mine = document.querySelector('meta[name=version]').content, plain = /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/;
   if (!store.get('updates', true) || !plain.test(mine)) return;
   try {
-    const release = await (await fetch('https://api.github.com/repos/Gainopia/vector-ai/releases/latest', {
-      headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', credentials: 'omit',
-      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000),
-    })).json();
-    const version = String(release.tag_name || '').replace(/^v/, '');
+    const info = await releaseInfo();
+    const version = String(info.version || '').replace(/^v/, '');
     if (!plain.test(version) || version === store.get('skipVersion', '') || version.localeCompare(mine, 'en', { numeric: true }) <= 0 || !store.get('updates', true)) return;
-    $('newNumber').textContent = version; $('newVersion').hidden = false;
+    let manifest = null;
+    try { if (info.manifest) manifest = parseManifest(info.manifest); }
+    catch (error) { console.info('Invalid update manifest; using installer:', error.message); }
+    showUpdate({ ...info, version }, manifest);
   } catch (e) { console.info('No version check:', e.message); }
 }
 $('btnLater').onclick = () => { store.set('skipVersion', $('newNumber').textContent); $('newVersion').hidden = true; };
+$('btnApplyUpdate').onclick = guard(applyUpdate);
 $('btnGet').onclick = guard(() => hasWindowsHost
   ? api('download?name=' + lang)
   : window.open('https://github.com/Gainopia/vector-ai/releases/latest', '_blank', 'noopener'));
@@ -1006,6 +1087,8 @@ function render(full = true) {
 function applyLang() {
   document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   document.querySelectorAll('[data-t]').forEach((e) => (e.textContent = t(e.dataset.t)));
+  if (currentUpdate && !$('newVersion').hidden)
+    $('newVersionText').textContent = t(currentUpdate.installFailed ? 'updateFailed' : useInstaller(currentUpdate.manifest, hasNativeUpdater) ? 'installerRequired' : 'newVersionText');
   document.querySelectorAll('[data-tip]').forEach((e) => { e.title = t(e.dataset.tip); e.setAttribute('aria-label', e.title); });
   document.querySelectorAll('[data-aria]').forEach((e) => { e.placeholder = t(e.dataset.aria); e.setAttribute('aria-label', e.placeholder); });
   $('btnLang').textContent = lang === 'ar' ? 'English' : 'العربية';
@@ -1186,6 +1269,8 @@ const skip = (e) => { e.preventDefault(); e.stopPropagation(); leave(); };
 $('splash').onclick = leave;
 addEventListener('keydown', skip, true);
 setTimeout(leave, 6000);
+if (hasWindowsHost) api('update/ready', null, 'POST').catch((e) => console.info('Could not confirm web bundle startup:', e.message));
+else if (hasAndroidHost) window.VectorAiNative.updateReady();
 checkVersion();
 if (!hasWindowsHost && /^https?:$/.test(location.protocol) && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((e) => console.info('Offline support is unavailable:', e.message));

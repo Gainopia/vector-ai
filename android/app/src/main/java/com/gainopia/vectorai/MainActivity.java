@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -17,8 +18,13 @@ import androidx.webkit.ServiceWorkerControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
 
+import org.json.JSONObject;
+
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.ByteArrayInputStream;
 import java.util.Base64;
+import java.util.Collections;
 
 public final class MainActivity extends Activity {
     private static final int OPEN_FILE = 1;
@@ -27,19 +33,28 @@ public final class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileChooser;
     private byte[] pendingDownload;
     private String pendingFileName;
+    private BundleUpdater bundleUpdater;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
 
+        bundleUpdater = new BundleUpdater(this);
         WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/assets/", path -> {
+                    try {
+                        InputStream stream = bundleUpdater.openAsset(path);
+                        return stream == null ? null : new WebResourceResponse(mimeType(path), "UTF-8", stream);
+                    } catch (Exception error) {
+                        return null;
+                    }
+                })
                 .build();
         WebView.setWebContentsDebuggingEnabled(false);
         ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(new ServiceWorkerClientCompat() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                return interceptAsset(assetLoader, request.getUrl());
             }
         });
 
@@ -49,11 +64,11 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(true);
-        webView.addJavascriptInterface(new DownloadBridge(), "VectorAiNative");
+        webView.addJavascriptInterface(new NativeBridge(), "VectorAiNative");
         webView.setWebViewClient(new WebViewClientCompat() {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                return interceptAsset(assetLoader, request.getUrl());
             }
 
             @Override
@@ -105,6 +120,13 @@ public final class MainActivity extends Activity {
                 null);
     }
 
+    private WebResourceResponse interceptAsset(WebViewAssetLoader loader, Uri uri) {
+        WebResourceResponse response = loader.shouldInterceptRequest(uri);
+        if (response != null || !"appassets.androidplatform.net".equals(uri.getHost())) return response;
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -142,7 +164,53 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private final class DownloadBridge {
+    private final class NativeBridge {
+        @JavascriptInterface
+        public String checkUpdate() {
+            try {
+                return bundleUpdater.check().toString();
+            } catch (Exception error) {
+                return errorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public String installUpdate() {
+            try {
+                bundleUpdater.install();
+                return "{\"ok\":true}";
+            } catch (Exception error) {
+                return errorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public void updateReady() {
+            bundleUpdater.ready();
+        }
+
+        @JavascriptInterface
+        public boolean hasPendingUpdate() {
+            return bundleUpdater.hasPending();
+        }
+
+        @JavascriptInterface
+        public boolean updateFailed() {
+            boolean restored = bundleUpdater.rollback();
+            if (restored) runOnUiThread(() -> webView.reload());
+            return restored;
+        }
+
+        @JavascriptInterface
+        public String resetToBundled() {
+            try {
+                bundleUpdater.reset();
+                return "{\"ok\":true}";
+            } catch (Exception error) {
+                return errorResult(error);
+            }
+        }
+
         @JavascriptInterface
         public void saveFile(String name, String base64) {
             try {
@@ -161,10 +229,22 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private static String errorResult(Exception error) {
+        String message = error.getMessage() == null ? "Update failed." : error.getMessage();
+        return "{\"ok\":false,\"error\":" + JSONObject.quote(message) + "}";
+    }
+
     private static String mimeType(String name) {
         String lower = name.toLowerCase();
+        if (lower.endsWith(".html")) return "text/html";
+        if (lower.endsWith(".js")) return "text/javascript";
+        if (lower.endsWith(".css")) return "text/css";
         if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".json")) return "application/json";
+        if (lower.endsWith(".webmanifest")) return "application/manifest+json";
         if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        if (lower.endsWith(".wasm")) return "application/wasm";
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
         if (lower.endsWith(".pdf")) return "application/pdf";
         if (lower.endsWith(".ai") || lower.endsWith(".eps")) return "application/postscript";

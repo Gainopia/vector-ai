@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Globalization;
 using System.Text;
@@ -15,7 +16,6 @@ using Microsoft.Win32;
 static class Program
 {
     const string Origin = "http://localhost:47813/"; // fixed: saved profiles belong to the origin
-    static readonly string Root = Path.Combine(AppContext.BaseDirectory, "wwwroot") + Path.DirectorySeparatorChar;
     static readonly string DataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "vector-ai");
     static string Profile = Path.Combine(DataRoot, "window");
     static readonly string[] LegacyProfiles =
@@ -34,6 +34,7 @@ static class Program
         using var mutex = new Mutex(true, "FuryVector.Server", out var first);
         if (!first) { OpenWindow(url)?.Dispose(); return; }
         MigrateProfile();
+        UpdateBundle.RecoverPending();
 
         var listener = new HttpListener();
         listener.Prefixes.Add(Origin);
@@ -124,7 +125,7 @@ static class Program
             }
             else await Static(path, c.Response);
         }
-        catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException or JsonException or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException or HttpListenerException)
+        catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException or JsonException or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Runtime.InteropServices.COMException or HttpListenerException or HttpRequestException or TaskCanceledException)
         {
             try { c.Response.StatusCode = 422; await Send(c.Response, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(e.Message)); }
             catch (Exception x) when (x is HttpListenerException or InvalidOperationException) { } // the window is gone or the reply already started
@@ -162,6 +163,27 @@ static class Program
                 break;
             case "/api/download": // in the user's own browser, so the setup can close this window
                 Process.Start(new ProcessStartInfo("https://github.com/Gainopia/vector-ai/releases/latest") { UseShellExecute = true })?.Dispose();
+                break;
+            case "/api/update/check":
+                await SendJson(c.Response, await UpdateBundle.CheckAsync());
+                break;
+            case "/api/update/install":
+                await UpdateBundle.InstallAsync();
+                await SendJson(c.Response, new { ok = true });
+                break;
+            case "/api/update/ready":
+                UpdateBundle.MarkReady();
+                await SendJson(c.Response, new { ok = true });
+                break;
+            case "/api/update/pending":
+                await SendJson(c.Response, new { pending = UpdateBundle.HasPending });
+                break;
+            case "/api/update/fail":
+                await SendJson(c.Response, new { ok = true, rolledBack = UpdateBundle.Rollback() });
+                break;
+            case "/api/update/reset":
+                UpdateBundle.Reset();
+                await SendJson(c.Response, new { ok = true });
                 break;
             case "/api/fonts":
                 await SendJson(c.Response, Fonts.SystemFontFamilies.Select(f => f.Source).Order());
@@ -211,11 +233,29 @@ static class Program
 
     static async Task Static(string path, HttpListenerResponse r)
     {
-        var file = Path.GetFullPath(Path.Combine(Root, path == "/" ? "index.html" : path.TrimStart('/')));
-        if (!file.StartsWith(Root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) { r.StatusCode = 404; return; }
-        var type = Path.GetExtension(file) switch { ".html" => "text/html", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".png" => "image/png", _ => "application/octet-stream" };
-        var data = await File.ReadAllBytesAsync(file);
-        if (type == "text/html") data = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("__TOKEN__", Token).Replace("__VERSION__", typeof(Program).Assembly.GetName().Version!.ToString(3)));
+        var relative = path == "/" ? "index.html" : path.TrimStart('/');
+        var root = UpdateBundle.ActiveRoot;
+        var file = Path.GetFullPath(Path.Combine(root, relative));
+        if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase)) { r.StatusCode = 404; return; }
+        if (!File.Exists(file) && root != UpdateBundle.BundledRoot)
+        {
+            root = UpdateBundle.BundledRoot;
+            file = Path.GetFullPath(Path.Combine(root, relative));
+        }
+        if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) { r.StatusCode = 404; return; }
+        var type = Path.GetExtension(file) switch { ".html" => "text/html", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".json" => "application/json", ".png" => "image/png", _ => "application/octet-stream" };
+        byte[] data;
+        try { data = await File.ReadAllBytesAsync(file); }
+        catch (Exception e) when (root != UpdateBundle.BundledRoot && e is IOException or UnauthorizedAccessException)
+        {
+            root = UpdateBundle.BundledRoot;
+            file = Path.GetFullPath(Path.Combine(root, relative));
+            if (!file.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) { r.StatusCode = 404; return; }
+            data = await File.ReadAllBytesAsync(file);
+        }
+        if (type == "text/html") data = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("__TOKEN__", Token).Replace("__VERSION__", UpdateBundle.ActiveVersion));
+        if (file.EndsWith("sw.js", StringComparison.OrdinalIgnoreCase))
+            data = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("__VERSION__", UpdateBundle.ActiveVersion));
         r.Headers["Cache-Control"] = "no-store";
         r.Headers["X-Frame-Options"] = "DENY";
         await Send(r, type + "; charset=utf-8", data);

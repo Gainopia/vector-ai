@@ -1,4 +1,4 @@
-const CACHE = 'vector-ai-core-v2';
+const CACHE = 'vector-ai-core-__VERSION__';
 const CORE_ASSETS = [
   './index.html',
   './style.css',
@@ -15,6 +15,7 @@ const CORE_ASSETS = [
   './sound.js',
   './text.js',
   './upload.js',
+  './update.js',
   './worker.js',
   './icon.svg',
   './manifest.webmanifest',

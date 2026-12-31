@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
 }
 
-val appVersion = "1.1.0"
+val appVersion = providers.gradleProperty("appVersion").getOrElse("1.1.3")
 val prepareWebAssets = tasks.register<Copy>("prepareWebAssets") {
     from("../../wwwroot") {
         exclude("index.html")

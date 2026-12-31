@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; worker-src 'self'; frame-src 'none'; connect-src 'self' https:; form-action 'self'; object-src 'none'; base-uri 'self';">
 <meta name="token" content="__TOKEN__">
 <meta name="version" content="__VERSION__">
 <meta name="application-name" content="vector-ai">
@@ -71,7 +72,7 @@
       <p id="upError" role="status"></p>
       <ul id="upList"></ul>
       <div class="row"><button id="btnPaste" data-t="paste"></button><button id="btnStop" data-t="cancel" hidden></button><button id="btnBack" data-t="backToWork" hidden></button></div>
-      <div id="newVersion" role="status" hidden><p><strong><span data-t="newVersion"></span> <bdi id="newNumber"></bdi></strong><span data-t="newVersionText"></span></p><button id="btnLater" data-t="later"></button><button id="btnGet" class="primary" data-t="download"></button></div>
+      <div id="newVersion" role="status" hidden><p><strong><span data-t="newVersion"></span> <bdi id="newNumber"></bdi></strong><span id="newVersionText"></span><span id="updateNotes" hidden></span></p><button id="btnLater" data-t="later"></button><button id="btnApplyUpdate" class="primary" data-t="applyUpdate" hidden></button><button id="btnGet" data-t="download"></button></div>
     </div>
     <div id="tools" class="float" hidden></div>
     <div id="busy" role="status" hidden><i></i><span id="busyText"></span><button id="btnCancel" data-t="cancel"></button></div>
@@ -120,6 +121,39 @@
     <div class="row"><button id="bClose" data-t="close"></button><span class="grow"></span><button id="bRun" class="primary" data-t="runBatch"></button></div>
   </div>
 </dialog>
+<script>
+(() => {
+  const token = document.querySelector('meta[name=token]').content;
+  let running = false;
+  const failed = async () => {
+    if (running) return;
+    running = true;
+    try {
+      let pending = false;
+      if (window.VectorAiNative?.hasPendingUpdate) pending = window.VectorAiNative.hasPendingUpdate();
+      else if (token !== '__TOKEN__') {
+        const response = await fetch('/api/update/pending', { headers: { 'X-Token': token } });
+        pending = response.ok && (await response.json()).pending;
+      }
+      if (!pending) { running = false; return; }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.filter((key) => key.startsWith('vector-ai-core-')).map((key) => caches.delete(key)));
+      }
+      if (window.VectorAiNative?.updateFailed) { window.VectorAiNative.updateFailed(); return; }
+      const response = await fetch('/api/update/fail', { method: 'POST', headers: { 'X-Token': token } });
+      if (response.ok && (await response.json()).rolledBack) location.reload();
+      else running = false;
+    } catch (error) {
+      running = false;
+      console.error('Could not roll back the web update:', error);
+    }
+  };
+  addEventListener('error', failed);
+  addEventListener('unhandledrejection', failed);
+  setTimeout(failed, 60000);
+})();
+</script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

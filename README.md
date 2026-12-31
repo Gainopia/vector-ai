@@ -13,7 +13,7 @@
 - Exports SVG, PDF, EPS, AI, DXF, EMF, PNG and JPG.
 - Converts multiple images in a batch.
 - Supports English and Arabic (RTL), light and dark themes, and saved tracing profiles.
-- Optionally checks GitHub Releases for updates. It requests release metadata only; your images stay on your computer.
+- Checks GitHub Releases for updates. Windows and Android can install verified UI/AI bundle updates in-app; your images stay on your device.
 - Optionally uses a configured AI API for tracing suggestions, cleanup suggestions, and prompt-to-edit. AI is off unless enabled and configured.
 
 ![The points of a shape, ready to move](docs/points.webp)
@@ -33,6 +33,8 @@ Turn on **Auto-Tune with AI** to request tracing suggestions for new images. AI 
 - **macOS:** Open the HTTPS-hosted app in Chrome and choose **Install vector-ai** from the browser menu, or in Safari choose **File → Add to Dock**. After the first load, core tracing and editing work offline.
 - **Android:** Open the HTTPS-hosted app in Chrome, then choose **Add to Home screen** (or **Install app**) from the menu. After the first load, core tracing and editing work offline.
 
+The Windows desktop host and Android APK offer in-app updates for UI and AI changes when a release includes a valid `update-manifest.json` and `wwwroot.zip`. The bundle SHA-256 is checked before activation, and a failed update returns to the bundled app. Use **Settings → Reset to bundled build** to remove an installed web update. Releases marked `requires_installer: true`, or releases without a valid bundle manifest, continue to use the GitHub Releases installer/APK.
+
 To publish the browser app, deploy the contents of `wwwroot/` to any static HTTPS host. The app needs HTTPS (or localhost); do not open `index.html` directly as a `file://` URL. Browser image support depends on the browser; PSD import is handled locally by vector-ai. The Windows desktop host additionally decodes formats not supported by the browser. AI features and GitHub release checks require a network connection and are never cached by the PWA.
 
 Windows may show a warning when opening the setup file because it is not digitally signed. Choose **More info**, then **Run anyway**.
@@ -49,14 +51,14 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 The last command makes `installer\vector-ai-Setup.exe`. No JavaScript or npm packages are used.
 
-To build downloadable Windows and Android artifacts, push a version tag such as `v1.2.0`:
+To build downloadable Windows, Android, and web-bundle artifacts, push a version tag such as `v1.2.0`:
 
 ```sh
 git tag v1.2.0
 git push origin v1.2.0
 ```
 
-The Release workflow currently builds and attaches the Windows installer `vector-ai-Setup.exe` and Android APK `vector-ai.apk` only; `.github/workflows/release.yml` has no native macOS build job. macOS is available as a PWA, as described in [Install and run](#install-and-run). The Android APK is a debug build for direct installation. To rerun the workflow manually, use **Actions → Release → Run workflow** and enter an existing `v*` tag.
+The Release workflow attaches `vector-ai-Setup.exe`, `vector-ai.apk`, `wwwroot.zip`, and `update-manifest.json`. The manifest's `requires_installer` defaults to `false`; on a manually triggered run, set it to `true` for releases that require reinstalling the native app. The workflow has no native macOS build job. macOS is available as a PWA, as described in [Install and run](#install-and-run). The Android APK is a debug build for direct installation. To rerun the workflow manually, use **Actions → Release → Run workflow** and enter an existing `v*` tag.
 
 ## Code layout
 

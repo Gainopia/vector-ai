@@ -27,7 +27,7 @@ test('service worker precaches all application modules and leaves APIs and exter
     if (asset.endsWith('.js') || asset.endsWith('.css') || asset.endsWith('.svg') || asset.endsWith('.webmanifest'))
       assert.ok(source.includes(`'./${asset.replace(/^\.\//, '')}'`), `${asset} is in the precache list`);
   }
-  for (const asset of ['app.js', 'ui.js', 'engine.js', 'edit.js', 'export.js', 'geometry.js', 'ai.js', 'canvas.js', 'psd.js', 'refine.js', 'sound.js', 'text.js', 'upload.js', 'worker.js'])
+  for (const asset of ['app.js', 'ui.js', 'engine.js', 'edit.js', 'export.js', 'geometry.js', 'ai.js', 'canvas.js', 'psd.js', 'refine.js', 'sound.js', 'text.js', 'upload.js', 'update.js', 'worker.js'])
     assert.ok(source.includes(`'./${asset}'`), `${asset} is in the precache list`);
   assert.match(source, /url\.origin !== self\.location\.origin/);
   assert.ok(source.includes("url.pathname.includes('/api/')"));

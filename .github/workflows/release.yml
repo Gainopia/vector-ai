@@ -10,6 +10,11 @@ on:
         description: Existing version tag to build and publish (for example v1.2.0)
         required: true
         type: string
+      requires_installer:
+        description: Require users to install the Windows setup or Android APK for this release
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -37,7 +42,12 @@ jobs:
             throw 'Inno Setup 6 compiler was not found'
           }
       - name: Publish .NET app
-        run: dotnet publish -c Release --self-contained false -o dist
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          $releaseVersion = $env:RELEASE_TAG.TrimStart('v')
+          dotnet publish -c Release --self-contained false -p:Version=$releaseVersion -o dist
       - name: Build Windows installer
         shell: pwsh
         run: ./installer/build.ps1
@@ -65,7 +75,9 @@ jobs:
           gradle-version: "8.11.1"
       - name: Build Android APK
         working-directory: android
-        run: gradle --no-daemon assembleDebug
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: gradle --no-daemon assembleDebug -PappVersion="${RELEASE_TAG#v}"
       - name: Prepare release APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk vector-ai.apk
       - uses: actions/upload-artifact@v4
@@ -74,10 +86,66 @@ jobs:
           path: vector-ai.apk
           if-no-files-found: error
 
+  build-update-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - name: Build web bundle and manifest
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          REQUIRES_INSTALLER: ${{ inputs.requires_installer || false }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import shutil
+          import subprocess
+          import zipfile
+
+          tag = os.environ["RELEASE_TAG"]
+          version = tag.removeprefix("v")
+          if tag != f"v{version}" or not __import__("re").fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", version):
+              raise SystemExit(f"Invalid release version: {tag}")
+          staging = pathlib.Path("bundle")
+          shutil.copytree("wwwroot", staging, dirs_exist_ok=True)
+          for name in ("index.html", "sw.js"):
+              path = staging / name
+              path.write_text(path.read_text(encoding="utf-8").replace("__VERSION__", version), encoding="utf-8")
+          with zipfile.ZipFile("wwwroot.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+              for path in sorted(staging.rglob("*")):
+                  if path.is_file():
+                      archive.write(path, path.relative_to(staging).as_posix())
+          digest = hashlib.sha256(pathlib.Path("wwwroot.zip").read_bytes()).hexdigest()
+          notes = subprocess.run(
+              ["git", "log", "-1", "--format=%s", tag],
+              check=True, capture_output=True, text=True,
+          ).stdout.strip() or f"vector-ai UI and AI updates for {version}."
+          manifest = {
+              "version": version,
+              "requires_installer": os.environ["REQUIRES_INSTALLER"].lower() == "true",
+              "wwwroot_zip_url": f"https://github.com/Gainopia/vector-ai/releases/download/{tag}/wwwroot.zip",
+              "sha256": digest,
+              "notes": notes,
+          }
+          pathlib.Path("update-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-assets
+          path: |
+            wwwroot.zip
+            update-manifest.json
+          if-no-files-found: error
+
   publish-release:
     needs:
       - build-windows
       - build-android
+      - build-update-assets
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -90,9 +158,15 @@ jobs:
         with:
           name: android-apk
           path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-assets
+          path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: |
             artifacts/vector-ai-Setup.exe
             artifacts/vector-ai.apk
+            artifacts/wwwroot.zip
+            artifacts/update-manifest.json
