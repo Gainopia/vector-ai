@@ -3,6 +3,7 @@ import { defaults, fill, zap } from './engine.js';
 import { FORMATS, layers, svgPath } from './export.js';
 import { bounds, mapLoops, move, SHAPES, scale, times } from './geometry.js';
 import { ai, isConfigured, thumbnailForAI } from './ai.js';
+import { browserFonts, canvasBlob, downloadBlob, makeCanvas, renderText } from './canvas.js';
 import { readPSD } from './psd.js';
 import { play, setSounds, sounds } from './sound.js';
 import { receive, refuse } from './upload.js';
@@ -102,10 +103,19 @@ const guard = (fn) => async (...a) => { try { return await fn(...a); } catch (e)
 /* ---------- loading ---------- */
 
 const token = document.querySelector('meta[name=token]').content;
+const hasWindowsHost = token !== '__TOKEN__';
 async function api(path, body) {
+  if (!hasWindowsHost) throw new Error('This feature is only available in the Windows desktop host.');
   const r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Token': token }, body });
   if (!r.ok) throw new Error((await r.text()) || r.status);
   return r;
+}
+
+async function bitmap(file) {
+  if (typeof createImageBitmap === 'function') return createImageBitmap(file);
+  const image = new Image(), url = URL.createObjectURL(file);
+  try { image.src = url; await image.decode(); return image; }
+  finally { URL.revokeObjectURL(url); }
 }
 
 async function decode(file) {
@@ -113,23 +123,27 @@ async function decode(file) {
   let src;
   if (ext === 'psd') {
     const data = readPSD(await file.arrayBuffer());
-    src = new OffscreenCanvas(data.width, data.height);
+    src = makeCanvas(data.width, data.height);
     src.getContext('2d').putImageData(data, 0, 0);
   } else if (ext === 'svg') {
     src = new Image();
-    src.src = URL.createObjectURL(file);
-    await src.decode();
+    const url = URL.createObjectURL(file);
+    try { src.src = url; await src.decode(); } finally { URL.revokeObjectURL(url); }
   } else {
-    try { src = await createImageBitmap(file); }
-    catch { src = await createImageBitmap(await (await api('decode', file)).blob()); }
+    try { src = await bitmap(file); }
+    catch (e) {
+      if (!hasWindowsHost) throw e;
+      src = await bitmap(await (await api('decode', file)).blob());
+    }
   }
   let w = src.width, hh = src.height;
   if (!w || !hh) throw new Error(file.name);
   const MAX = 16e6, k = Math.min(1, Math.sqrt(MAX / (w * hh)));
   w = Math.max(1, Math.floor(w * k)); hh = Math.max(1, Math.floor(hh * k));
-  const canvas = new OffscreenCanvas(w, hh), g = canvas.getContext('2d', { willReadFrequently: true });
+  const canvas = makeCanvas(w, hh), g = canvas.getContext('2d', { willReadFrequently: true });
   g.imageSmoothingQuality = 'high';
   g.drawImage(src, 0, 0, w, hh);
+  src.close?.();
   return { name: file.name.replace(/\.[^.]+$/, '') || 'image', w, h: hh, px: g.getImageData(0, 0, w, hh).data, canvas, shrunk: k < 1 };
 }
 
@@ -225,7 +239,7 @@ function setSeg(seg) {
   const { w, h: hh, lab, colors } = seg, im = new ImageData(w, hh), u = new Uint32Array(im.data.buffer);
   const pal = Uint32Array.from(colors, (c) => ((c[3] << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0);
   for (let i = 0; i < lab.length; i++) u[i] = pal[lab[i]];
-  S.segCanvas = new OffscreenCanvas(w, hh);
+  S.segCanvas = makeCanvas(w, hh);
   S.segCanvas.getContext('2d').putImageData(im, 0, 0);
   if (S.color >= colors.length) S.color = 0;
 }
@@ -323,7 +337,7 @@ function draw() { if (!queued) { queued = true; requestAnimationFrame(() => { qu
 const currentLayer = () => S.held || S.layer;
 
 const OVER = '#ff6a3d'; // everything drawn on top of the picture
-const sheet = new OffscreenCanvas(1, 1);
+const sheet = makeCanvas(1, 1);
 let sheetKey = [];
 // The drawing itself is kept as a bitmap, so handles and selection frames move smoothly over thousands of shapes.
 function drawing(world) {
@@ -363,7 +377,7 @@ function paint() {
   const { w, h: hh } = S.img;
   const world = () => g.setTransform(S.z * dpr, 0, 0, S.z * dpr, S.x * dpr, S.y * dpr);
   if (!checker) {
-    const c = new OffscreenCanvas(16, 16), k = c.getContext('2d');
+    const c = makeCanvas(16, 16), k = c.getContext('2d');
     k.fillStyle = '#fff'; k.fillRect(0, 0, 16, 16); k.fillStyle = '#e4e4e6'; k.fillRect(0, 0, 8, 8); k.fillRect(8, 8, 8, 8);
     checker = g.createPattern(c, 'repeat');
   }
@@ -536,15 +550,22 @@ const sizeNote = (vec, format) => {
 };
 async function build(vec, format) {
   if (FORMATS[format]) return new Blob([FORMATS[format].write(vec, exportOpts(vec))], { type: FORMATS[format].mime });
-  const { k, w, h: hh } = bitmapSize(vec), c = new OffscreenCanvas(w, hh), q = c.getContext('2d'), o = exportOpts(vec);
+  const { k, w, h: hh } = bitmapSize(vec), c = makeCanvas(w, hh), q = c.getContext('2d'), o = exportOpts(vec);
   if (format === 'jpg') { q.fillStyle = '#fff'; q.fillRect(0, 0, c.width, c.height); }
   q.scale(k, k); q.lineJoin = 'round';
   for (const s of layers(vec, o)) ink(q, new Path2D(svgPath(s.loops)), s);
-  return c.convertToBlob({ type: format === 'png' ? 'image/png' : 'image/jpeg', quality: 0.95 });
+  return canvasBlob(c, { type: format === 'png' ? 'image/png' : 'image/jpeg', quality: 0.95 });
 }
 async function write(handle, blob) { const s = await handle.createWritable(); await s.write(blob); await s.close(); }
 // Never overwrites: picks "name (1).svg" when the name is taken.
 async function writeNew(dir, name, ext, blob) {
+  if (dir.download) {
+    let n = 0, full;
+    do { full = `${name}${n ? ` (${n})` : ''}.${ext}`; n++; } while (dir.names.has(full));
+    dir.names.add(full);
+    downloadBlob(blob, full);
+    return full;
+  }
   for (let n = 0; ; n++) {
     const full = `${name}${n ? ` (${n})` : ''}.${ext}`;
     try { await dir.getFileHandle(full); } catch (e) {
@@ -555,10 +576,19 @@ async function writeNew(dir, name, ext, blob) {
     }
   }
 }
-const pickDir = () => showDirectoryPicker({ id: 'export', mode: 'readwrite' });
+const pickDir = () => typeof showDirectoryPicker === 'function'
+  ? showDirectoryPicker({ id: 'export', mode: 'readwrite' })
+  : Promise.resolve({ name: t('downloads'), download: true, names: new Set() });
 const saveAs = guard(async () => {
   if (!S.vec) return;
   const mime = FORMATS[X.format]?.mime || (X.format === 'png' ? 'image/png' : 'image/jpeg');
+  if (typeof showSaveFilePicker !== 'function') {
+    const now = E.objects;
+    downloadBlob(await build(out(), X.format), `${S.img.name}.${X.format}`);
+    S.saved = now;
+    toast(t('saved') + `${t('downloads')}/${S.img.name}.${X.format}` + sizeNote(S.vec, X.format));
+    return;
+  }
   const handle = await showSaveFilePicker({ id: 'save', suggestedName: `${S.img.name}.${X.format}`, types: [{ description: X.format.toUpperCase(), accept: { [mime]: ['.' + X.format] } }] });
   const now = E.objects;
   await write(handle, await build(out(), X.format));
@@ -571,7 +601,12 @@ const quickSave = guard(async () => {
   S.saved = now;
   toast(`${t('saved')}${S.dir.name}/${name}${sizeNote(S.vec, X.format)}`);
 });
-const openIn = guard(async () => { await api('open?name=' + encodeURIComponent(`${S.img.name}.${X.format}`), await build(out(), X.format)); const note = sizeNote(S.vec, X.format); if (note) toast(note); });
+const openIn = guard(async () => {
+  const name = `${S.img.name}.${X.format}`, blob = await build(out(), X.format);
+  if (hasWindowsHost) await api('open?name=' + encodeURIComponent(name), blob);
+  else downloadBlob(blob, name);
+  const note = sizeNote(S.vec, X.format); if (note) toast(note);
+});
 
 /* ---------- panel ---------- */
 
@@ -695,7 +730,14 @@ const quiet = (fn) => { S.quiet = true; try { fn(); } finally { S.quiet = false;
 let editing = null, fonts = null;
 const openText = guard(async (p, o) => {
   editing = { p, id: o?.id, was: o?.text };
-  if (!fonts) { fonts = await (await api('fonts')).json(); $('txFont').replaceChildren(...fonts.map((f) => h('option', { value: f, style: `font-family:"${f.replace(/["\\]/g, '')}"` }, f))); }
+  if (!fonts) {
+    fonts = browserFonts(store.get('textStyle', { font: '' }).font);
+    if (hasWindowsHost) {
+      try { fonts = await (await api('fonts')).json(); if (!fonts.length) fonts = browserFonts(); }
+      catch (e) { console.info('Using browser fonts:', e.message); }
+    }
+    $('txFont').replaceChildren(...fonts.map((f) => h('option', { value: f, style: `font-family:"${f.replace(/["\\]/g, '')}"` }, f)));
+  }
   const like = o?.text || { s: '', bold: false, ...store.get('textStyle', { font: 'Segoe UI' }) };
   $('txWords').value = like.s; $('txBold').checked = like.bold; $('txFont').value = like.font;
   if ($('txFont').selectedIndex < 0) $('txFont').selectedIndex = 0;
@@ -704,6 +746,18 @@ const openText = guard(async (p, o) => {
   textLook(); $('textWin').showModal(); $('txWords').focus();
 });
 function textLook() { Object.assign($('txWords').style, { fontFamily: `"${$('txFont').value}", "Segoe UI"`, fontWeight: $('txBold').checked ? 700 : 400 }); }
+async function browserTextLoops(text, font, bold, transform) {
+  const raster = renderText(text, font, bold), px = raster.pixels;
+  const info = await engine.call('analyze', [px, raster.width, raster.height]), o = optionsFor(info);
+  const seg = await engine.call('segment', [px, raster.width, raster.height, o]);
+  const vec = await engine.call('trace', [px, seg, o]);
+  const loops = vec.shapes
+    .filter((shape) => shape.color && shape.color[0] < 100 && shape.color[1] < 100 && shape.color[2] < 100)
+    .flatMap((shape) => shape.loops);
+  if (!loops.length) return [];
+  const normalize = times(move(-raster.pad / raster.factor, -raster.pad / raster.factor), scale(1 / raster.factor, 1 / raster.factor));
+  return mapLoops(loops, times(transform, normalize));
+}
 $('txFont').onchange = $('txBold').onchange = textLook;
 $('txCancel').onclick = () => $('textWin').close();
 $('textForm').onsubmit = guard(async (e) => {
@@ -712,10 +766,15 @@ $('textForm').onsubmit = guard(async (e) => {
   if (!s) return $('txWords').focus();
   $('txOk').disabled = true;
   try {
-    const loops = await (await api('text', JSON.stringify({ s, font, bold }))).json();
-    if (!loops.length) return toast(t('noText'));
     const m = was ? times(was.m, scale(size / old, size / old)) : times(move(p[0], p[1] - size * 0.6), scale(size / 100, size / 100));
-    const made = { loops: mapLoops(loops, m), text: { s, font, bold, m } };
+    let loops, mapped = false;
+    if (hasWindowsHost) {
+      try { loops = await (await api('text', JSON.stringify({ s, font, bold }))).json(); }
+      catch (e) { console.info('Using browser text outlines:', e.message); }
+    }
+    if (!loops) { loops = await browserTextLoops(s, font, bold, m); mapped = true; }
+    if (!loops.length) return toast(t('noText'));
+    const made = { loops: mapped ? loops : mapLoops(loops, m), text: { s, font, bold, m } };
     store.set('textStyle', { font, bold });
     $('textWin').close();
     if (E.objects.some((o) => o.id === id)) E.patch(id, made); else { E.tool = 'select'; S.tab = 'transform'; E.add(made); }
@@ -865,7 +924,9 @@ async function checkVersion() {
   } catch (e) { console.info('No version check:', e.message); }
 }
 $('btnLater').onclick = () => { store.set('skipVersion', $('newNumber').textContent); $('newVersion').hidden = true; };
-$('btnGet').onclick = guard(() => api('download?name=' + lang));
+$('btnGet').onclick = guard(() => hasWindowsHost
+  ? api('download?name=' + lang)
+  : window.open('https://github.com/Gainopia/vector-ai/releases/latest', '_blank', 'noopener'));
 function setGrid(v) { S.grid = v; store.set('grid', v); render(); }
 // The size of words and icons. A small window limits it, so nothing is pushed out.
 function setSize() {
@@ -957,9 +1018,11 @@ function applyLang() {
 const B = { files: [], dir: null, auto: true, running: false, stop: false, log: [], engine: new Engine() };
 const logLine = (s) => { B.log.push(s); $('bLog').textContent = B.log.join('\n'); };
 function renderBatch() {
+  if (!B.dir && typeof showDirectoryPicker !== 'function') B.dir = { name: t('downloads'), download: true, names: new Set() };
   $('bList').replaceChildren(...B.files.map((f) => h('li', {}, h('span', { dir: 'auto' }, f.file.name), h('small', { class: f.state === 'error' ? 'err' : '' }, f.note || t(f.state)),
     button('', t('remove'), () => { B.files.splice(B.files.indexOf(f), 1); renderBatch(); }, { disabled: B.running }))));
   $('bDir').textContent = B.dir?.name || '';
+  $('bFolder').hidden = typeof showDirectoryPicker !== 'function';
   $('bOpts').replaceChildren(
     select('bSettings', [['auto', t('bAuto')], ...(S.o ? [['current', t('bCurrent')]] : [])], B.auto || !S.o ? 'auto' : 'current', (v) => { B.auto = v === 'auto'; }),
     select('format', ALL.map((f) => [f, f.toUpperCase()]), X.format, (v) => { setExport('format', v); renderBatch(); }),
@@ -999,7 +1062,26 @@ async function runBatch() {
 /* ---------- commands ---------- */
 
 const IMAGE_TYPES = [{ description: 'Images', accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.avif', '.svg', '.tif', '.tiff', '.ico', '.psd', '.jxr', '.heic'] } }];
-const pickFiles = async (multiple) => Promise.all((await showOpenFilePicker({ id: 'open', multiple, types: IMAGE_TYPES })).map((x) => x.getFile()));
+const pickFiles = async (multiple) => {
+  if (typeof showOpenFilePicker === 'function') {
+    try { return await Promise.all((await showOpenFilePicker({ id: 'open', multiple, types: IMAGE_TYPES })).map((x) => x.getFile())); }
+    catch (e) {
+      if (e.name === 'AbortError') return [];
+      if (e.name !== 'NotSupportedError') throw e;
+    }
+  }
+  const input = $('filePicker');
+  input.multiple = multiple;
+  input.value = '';
+  return new Promise((resolve) => {
+    const finish = (files) => { input.removeEventListener('change', changed); removeEventListener('focus', focused); resolve(files); };
+    const changed = () => finish([...input.files]);
+    const focused = () => setTimeout(() => { if (!input.files.length) finish([]); }, 250);
+    input.addEventListener('change', changed, { once: true });
+    addEventListener('focus', focused, { once: true });
+    input.click();
+  });
+};
 const open = guard(async () => { const [f] = await pickFiles(false); if (f) load(f); });
 const paste = guard(async () => {
   for (const item of await navigator.clipboard.read()) {
@@ -1105,5 +1187,8 @@ $('splash').onclick = leave;
 addEventListener('keydown', skip, true);
 setTimeout(leave, 6000);
 checkVersion();
+if (!hasWindowsHost && /^https?:$/.test(location.protocol) && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((e) => console.info('Offline support is unavailable:', e.message));
+}
 const start = new URLSearchParams(location.search).get('f');
-if (start) guard(async () => load(new File([await (await api('file?name=' + encodeURIComponent(start))).blob()], start.split(/[\\/]/).pop())))();
+if (start && hasWindowsHost) guard(async () => load(new File([await (await api('file?name=' + encodeURIComponent(start))).blob()], start.split(/[\\/]/).pop())))();

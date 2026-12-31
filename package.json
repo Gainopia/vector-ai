@@ -1,1 +1,1 @@
-{"name":"vector.ai","type":"module","private":true,"scripts":{"test":"node --test"}}
+{"name":"vector-ai","type":"module","private":true,"scripts":{"test":"node --test"}}

@@ -2,19 +2,23 @@
 <html lang="ar" dir="rtl" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="token" content="__TOKEN__">
 <meta name="version" content="__VERSION__">
-<meta name="application-name" content="vector.ai">
-<meta name="theme-color" content="#f5f2fa">
-<title>vector.ai</title>
+<meta name="application-name" content="vector-ai">
+<meta name="theme-color" content="#141218">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="vector-ai">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.svg">
+<title>vector-ai</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <!-- From Uiverse.io by kennyotsu - https://uiverse.io/kennyotsu/fresh-lizard-20
      MIT License, Copyright (c) kennyotsu (kotsu) -->
-<div id="splash" role="img" aria-label="vector.ai: image to vector" dir="ltr">
+<div id="splash" role="img" aria-label="vector-ai: image to vector" dir="ltr">
   <div class="splash-card"><div class="splash-loader">
     <p>loading</p>
     <div class="splash-words"><span>Your</span><span>Best</span><span>Vector</span><span>Maker</span></div>
@@ -22,7 +26,7 @@
 </div>
 <header id="title">
   <img src="icon.svg" alt="" width="30" height="30">
-  <strong>vector.ai</strong>
+  <strong>vector-ai</strong>
   <span id="fileName" dir="auto"></span>
   <button id="btnLang"></button>
   <span class="sep"></span>
@@ -90,11 +94,12 @@
 </footer>
 
 <div id="menu" popover role="menu" tabindex="-1"></div>
+<input id="filePicker" type="file" accept="image/*,.psd,.tif,.tiff,.heic,.jxr" hidden>
 
 <dialog id="exportWin" closedby="any"><div class="bar-title"><h2 data-t="export"></h2></div><div id="exportBox" class="body"></div></dialog>
 <dialog id="settingsWin" closedby="any"><div class="bar-title"><h2 data-t="settings"></h2></div><div id="settingsBox" class="body"></div></dialog>
 <dialog id="aboutWin" closedby="any"><div class="bar-title"><h2 data-t="about"></h2></div>
-  <div class="body center"><img src="icon.svg" alt="" width="84" height="84"><h1 dir="ltr">vector.ai</h1><p data-t="aboutText"></p><p class="hint" data-t="aboutNote"></p></div></dialog>
+  <div class="body center"><img src="icon.svg" alt="" width="84" height="84"><h1 dir="ltr">vector-ai</h1><p data-t="aboutText"></p><p class="hint" data-t="aboutNote"></p></div></dialog>
 <dialog id="textWin"><div class="bar-title"><h2 data-t="text"></h2></div>
   <form id="textForm" class="body">
     <textarea id="txWords" rows="3" maxlength="2000" dir="auto" data-aria="textHere"></textarea>

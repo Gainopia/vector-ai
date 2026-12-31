@@ -16,9 +16,13 @@ static class Program
 {
     const string Origin = "http://localhost:47813/"; // fixed: saved profiles belong to the origin
     static readonly string Root = Path.Combine(AppContext.BaseDirectory, "wwwroot") + Path.DirectorySeparatorChar;
-    static readonly string DataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "vector.ai");
+    static readonly string DataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "vector-ai");
     static string Profile = Path.Combine(DataRoot, "window");
-    static readonly string LegacyProfile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FURY Vector", "window");
+    static readonly string[] LegacyProfiles =
+    [
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "vector.ai", "window"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FURY Vector", "window"),
+    ];
     static readonly string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     static readonly string[] Images = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".avif", ".svg", ".tif", ".tiff", ".ico", ".psd", ".jxr", ".wdp", ".heic"];
     static readonly string[] Outputs = [".svg", ".pdf", ".eps", ".ai", ".dxf", ".emf", ".png", ".jpg"];
@@ -34,13 +38,13 @@ static class Program
         var listener = new HttpListener();
         listener.Prefixes.Add(Origin);
         try { listener.Start(); }
-        catch (HttpListenerException e) { MessageBox.Show($"vector.ai could not start its local server.\n{e.Message}", "vector.ai"); return; }
+        catch (HttpListenerException e) { MessageBox.Show($"vector-ai could not start its local server.\n{e.Message}", "vector-ai"); return; }
         _ = Accept(listener);
         _ = Task.Run(CleanTemp);
 
         if (args.Contains("--serve")) { Thread.Sleep(Timeout.Infinite); return; }
         using var window = OpenWindow(url);
-        if (window is null) { MessageBox.Show("Microsoft Edge or Google Chrome is required.", "vector.ai"); return; }
+        if (window is null) { MessageBox.Show("Microsoft Edge or Google Chrome is required.", "vector-ai"); return; }
         window.WaitForExit();
         // The browser may restart itself or hand the window to another process, so its first process ending does not mean the window closed.
         for (var quiet = 0; quiet < 10; quiet = WindowOpen() ? 0 : quiet + 1) Thread.Sleep(1000);
@@ -48,16 +52,22 @@ static class Program
 
     static void MigrateProfile()
     {
-        if (!Directory.Exists(LegacyProfile) || Directory.Exists(Profile)) return;
-        try
+        if (Directory.Exists(Profile)) return;
+        foreach (var legacy in LegacyProfiles)
         {
-            Directory.CreateDirectory(DataRoot);
-            Directory.Move(LegacyProfile, Profile);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            Profile = LegacyProfile;
-            MessageBox.Show("vector.ai could not move the saved browser profile, so it will continue using the existing profile folder.", "vector.ai");
+            if (!Directory.Exists(legacy)) continue;
+            try
+            {
+                Directory.CreateDirectory(DataRoot);
+                Directory.Move(legacy, Profile);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Profile = legacy;
+                MessageBox.Show("vector-ai could not move the saved browser profile, so it will continue using the existing profile folder.", "vector-ai");
+                return;
+            }
         }
     }
 
@@ -203,7 +213,7 @@ static class Program
     {
         var file = Path.GetFullPath(Path.Combine(Root, path == "/" ? "index.html" : path.TrimStart('/')));
         if (!file.StartsWith(Root, StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) { r.StatusCode = 404; return; }
-        var type = Path.GetExtension(file) switch { ".html" => "text/html", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml", _ => "application/octet-stream" };
+        var type = Path.GetExtension(file) switch { ".html" => "text/html", ".js" => "text/javascript", ".css" => "text/css", ".svg" => "image/svg+xml", ".webmanifest" => "application/manifest+json", ".png" => "image/png", _ => "application/octet-stream" };
         var data = await File.ReadAllBytesAsync(file);
         if (type == "text/html") data = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data).Replace("__TOKEN__", Token).Replace("__VERSION__", typeof(Program).Assembly.GetName().Version!.ToString(3)));
         r.Headers["Cache-Control"] = "no-store";

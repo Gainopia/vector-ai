@@ -6,9 +6,9 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>vector.ai</AssemblyName>
-    <AssemblyTitle>vector.ai</AssemblyTitle>
-    <Product>vector.ai</Product>
+    <AssemblyName>vector-ai</AssemblyName>
+    <AssemblyTitle>vector-ai</AssemblyTitle>
+    <Product>vector-ai</Product>
     <Description>Offline-first image vectorization for Windows, with optional AI-assisted tracing.</Description>
     <Version>1.1.0</Version>
     <PathMap>$(MSBuildProjectDirectory)=.</PathMap> <!-- no folder names of this computer in the program -->

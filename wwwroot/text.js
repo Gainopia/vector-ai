@@ -70,7 +70,7 @@ export const TEXT = {
   export: ['التصدير', 'Export'], format: ['الصيغة', 'Format'], shapeMode: ['ترتيب الأشكال', 'Shape arrangement'], stacked: ['مكدّسة فوق بعض', 'Stacked'], cutout: ['مفرّغة بلا تداخل', 'Cut-outs'], grouped: ['مفرّغة ومجمّعة حسب اللون', 'Cut-outs grouped by color'],
   stroke: ['خط رفيع يسد الفراغات بين الأشكال', 'Thin outline to close gaps between shapes'], dxfMode: ['منحنيات DXF', 'DXF curves'], splines: ['منحنيات Spline', 'Splines and lines'], linesFew: ['خطوط فقط، خشنة', 'Lines only, coarse'], linesMid: ['خطوط فقط، متوسطة', 'Lines only, medium'], linesFine: ['خطوط فقط، دقيقة', 'Lines only, fine'],
   scale: ['حجم الصورة النقطية', 'Bitmap size'],
-  saveAs: ['حفظ باسم…', 'Save as…'], quickSave: ['حفظ سريع', 'Quick save'], openIn: ['فتح بالبرنامج الافتراضي', 'Open in default program'], drag: ['اسحب الملف من هنا إلى برنامج آخر', 'Drag the file from here into another program'],
+  saveAs: ['حفظ باسم…', 'Save as…'], quickSave: ['حفظ سريع', 'Quick save'], openIn: ['فتح بالبرنامج الافتراضي', 'Open in default program'], drag: ['اسحب الملف من هنا إلى برنامج آخر', 'Drag the file from here into another program'], downloads: ['التنزيلات', 'Downloads'],
   reduced: ['أكبر حجم ممكن: ', 'largest possible size: '],
   saved: ['تم الحفظ: ', 'Saved: '], fit: ['ملاءمة', 'Fit'],
   shapes: ['الأشكال', 'shapes'], nodesN: ['النقاط', 'nodes'], colorsN: ['الألوان', 'colors'], stale: ['الإعدادات تغيّرت، النتيجة قديمة', 'Settings changed, result is out of date'],

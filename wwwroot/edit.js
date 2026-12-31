@@ -2,10 +2,11 @@
 // Objects are never changed in place, so a history entry is just the previous list.
 import { layers, svgPath } from './export.js';
 import { apply, bounds, combine, curves, fromNodes, mapLoops, move, pointAt, rotate, scale, SHAPES, split, times, toNodes, union } from './geometry.js';
+import { makeCanvas } from './canvas.js';
 
 const HANDLES = [[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]], CURSORS = ['nwse', 'ns', 'nesw', 'ew', 'nwse', 'ns', 'nesw', 'ew'];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const paths = new WeakMap(), anchors = new WeakMap(), probe = new OffscreenCanvas(1, 1).getContext('2d');
+const paths = new WeakMap(), anchors = new WeakMap(), probe = makeCanvas(1, 1).getContext('2d');
 export const pathOf = (loops) => { if (!paths.has(loops)) paths.set(loops, new Path2D(svgPath(loops))); return paths.get(loops); };
 const nodesOf = (loops) => { if (!anchors.has(loops)) anchors.set(loops, loops.map(toNodes)); return anchors.get(loops); };
 
@@ -14,7 +15,7 @@ let whole = null;
 export function ink(q, path, { color, line, width, opacity }) {
   const apart = opacity < 1 && color && line, { width: w, height: h } = q.canvas;
   let c = q;
-  if (apart) { if (whole?.width !== w || whole.height !== h) whole = new OffscreenCanvas(w, h); c = whole.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.setTransform(q.getTransform()); c.lineJoin = 'round'; }
+  if (apart) { if (whole?.width !== w || whole.height !== h) whole = makeCanvas(w, h); c = whole.getContext('2d'); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w, h); c.setTransform(q.getTransform()); c.lineJoin = 'round'; }
   c.globalAlpha = apart ? 1 : opacity;
   if (color) { c.fillStyle = `rgb(${color})`; c.fill(path, 'evenodd'); }
   if (line) { c.strokeStyle = `rgb(${line})`; c.lineWidth = width; c.stroke(path); }

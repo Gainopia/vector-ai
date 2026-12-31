@@ -1,3 +1,5 @@
+import { canvasBlob, makeCanvas } from './canvas.js';
+
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
 const TIMEOUT_MS = 9000;
@@ -29,9 +31,9 @@ export async function thumbnailForAI(source) {
   const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
   const bitmap = await createImageBitmap(source, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high' });
   try {
-    const canvas = new OffscreenCanvas(w, h);
+    const canvas = makeCanvas(w, h);
     canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
-    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
+    const blob = await canvasBlob(canvas, { type: 'image/jpeg', quality: 0.72 });
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = '';
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

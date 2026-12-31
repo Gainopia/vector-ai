@@ -51,7 +51,8 @@
 /* Everything but the drawing grows with the size chosen in Settings; app.js sets --ui, .narrow and .slim. */
 #title, #toolbar, #side, #panel, #status, #menu, dialog, #empty, #tools, #busy, #toast { zoom: var(--ui); }
 html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; background: var(--window); color: var(--text); overflow: hidden; user-select: none; }
+html { overscroll-behavior: none; }
+body { min-height: 100dvh; display: flex; flex-direction: column; background: var(--window); color: var(--text); overflow: hidden; user-select: none; }
 h1, h2, h3, p, dl, dd { margin: 0; }
 .grow { flex: 1; min-width: 0; }
 .row { display: flex; align-items: center; gap: 8px; } .row.end { justify-content: flex-end; }
@@ -100,13 +101,13 @@ kbd { font: inherit; font-size: 12px; color: var(--dim); }
 .drop { display: flex; align-items: center; justify-content: space-between; min-width: 92px; min-height: 36px; direction: ltr; font-variant-numeric: tabular-nums; }
 .drop::after { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); }
 
-main { flex: 1; display: flex; min-height: 0; }
+main { position: relative; flex: 1; display: flex; min-height: 0; }
 #side { width: 158px; flex: none; display: flex; flex-direction: column; gap: 6px; margin: 8px 0 8px 8px; padding: 14px 9px; background: var(--side); border-radius: 20px; }
 #side button { display: flex; align-items: center; gap: 14px; min-height: 44px; padding-inline: 14px; background: none; border-color: transparent; border-radius: 9999px; }
 #side button[aria-current=true] { background: var(--soft); border-color: color-mix(in srgb, var(--accent) 25%, transparent); } #side button[aria-current=true] .i { color: var(--ink); }
 @media (hover: hover) { #side button:hover:not(:disabled, [aria-current=true]) { background: var(--hover); } }
 #stage { flex: 1; position: relative; min-width: 0; margin: 12px; border: 1px solid var(--outline-variant); border-radius: 24px; overflow: hidden; background: var(--stage); }
-#view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; overscroll-behavior: contain; }
 #view:focus-visible { outline-offset: -3px; border-radius: 10px; }
 #stage.drop-here:has(#empty[hidden])::after { content: ""; position: absolute; inset: 8px; border: 2px dashed var(--ink); border-radius: 8px; pointer-events: none; }
 
@@ -270,3 +271,38 @@ pre { max-height: 160px; overflow: auto; background: var(--window); padding: 10p
 body, #title, #toolbar, #side, #stage, #panel, #status, dialog, #menu { transition: background-color .24s var(--ease), color .24s var(--ease), border-color .24s var(--ease); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::backdrop { transition-duration: .01s !important; transform-origin: center; } button:active:not(:disabled) { transform: none; } #busy i { animation-duration: 3s; } }
 @media (prefers-reduced-transparency: reduce) { .float, #busy, #toast, #menu { background: var(--panel); backdrop-filter: none; } }
+
+@media (max-width: 860px) {
+  #title { padding-left: calc(10px + env(safe-area-inset-left)); padding-right: calc(10px + env(safe-area-inset-right)); }
+  #toolbar { min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; margin: 6px 8px 0; padding: 5px 8px; border-radius: 18px; touch-action: pan-x; }
+  #toolList { flex: none; }
+  #side { width: 58px; margin-inline-start: 5px; padding: 9px 5px; }
+  #side button { min-width: 44px; min-height: 48px; justify-content: center; padding-inline: 5px; }
+  #panel { width: min(320px, 42vw); }
+  #stage { margin: 7px; border-radius: 18px; }
+  #status { gap: 7px; padding-left: calc(8px + env(safe-area-inset-left)); padding-right: calc(8px + env(safe-area-inset-right)); }
+  #tools { max-width: calc(100% - 16px); touch-action: pan-x; overscroll-behavior-inline: contain; }
+  dialog { max-height: calc(90dvh / var(--ui)); }
+}
+
+@media (max-width: 620px) {
+  #title { height: 44px; gap: 7px; }
+  #title img { width: 26px; height: 26px; }
+  #title strong { font-size: 13px; }
+  #toolbar { gap: 2px; margin-inline: 5px; }
+  #toolList button { min-height: 42px; padding-inline: 10px; }
+  #side { gap: 4px; margin-block: 5px; margin-inline-start: 4px; padding: 6px 3px; border-radius: 15px; }
+  #stage { min-width: 0; margin: 5px; border-radius: 15px; }
+  #panel { position: absolute; z-index: 8; inset: 5px 5px 5px auto; width: min(340px, calc(100vw - 72px)); max-height: none; margin: 0; box-shadow: var(--shadow); }
+  #tools { inset: auto auto calc(8px + env(safe-area-inset-bottom)) 50%; transform: translateX(-50%); flex-direction: row; max-width: calc(100% - 16px); overflow-x: auto; }
+  #tools button { flex: none; gap: 8px; min-height: 42px; }
+  #busy { bottom: calc(12px + env(safe-area-inset-bottom)); }
+  #toast { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  #status { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 40px; }
+  #hint { display: none; }
+  #stats { overflow: hidden; text-overflow: ellipsis; }
+  #layers { grid-column: 1 / -1; }
+  .formats { grid-template-columns: repeat(2, 1fr); }
+  dialog { width: calc(100vw - 24px); max-width: 560px; max-height: calc(92dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); border-radius: 22px; }
+  #batch .body { max-height: calc(92dvh - 60px); overflow-y: auto; }
+}
