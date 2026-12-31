@@ -82,6 +82,7 @@ export const seg = (key, options, value, pick) => h('div', { class: 'seg', role:
 export const check = (label, value, set, key = label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-k': key, checked: value, onchange: (e) => set(e.target.checked) }), t(label));
 export const select = (label, options, value, set, off) => h('label', { class: 'field' }, t(label), h('select', { 'data-k': label, disabled: off, onchange: (e) => set(e.target.value) },
   ...options.map(([v, s]) => h('option', { value: v, selected: String(v) === String(value) }, s))));
+export const fieldInput = (label, key, props = {}) => h('label', { class: 'field' }, t(label), h('input', { 'data-k': key, ...props }));
 export const section = (title, ...kids) => h('section', {}, h('h3', {}, t(title)), ...kids);
 
 /* ---------- menus ---------- */

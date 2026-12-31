@@ -2,14 +2,18 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>FURY Vector</AssemblyName>
+    <AssemblyName>vector.ai</AssemblyName>
+    <AssemblyTitle>vector.ai</AssemblyTitle>
+    <Product>vector.ai</Product>
+    <Description>Offline-first image vectorization for Windows, with optional AI-assisted tracing.</Description>
     <Version>1.1.0</Version>
     <PathMap>$(MSBuildProjectDirectory)=.</PathMap> <!-- no folder names of this computer in the program -->
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <RootNamespace>FuryVector</RootNamespace>
+    <RootNamespace>VectorAi</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />

@@ -2,10 +2,11 @@ import { Editor, ink, pathOf } from './edit.js';
 import { defaults, fill, zap } from './engine.js';
 import { FORMATS, layers, svgPath } from './export.js';
 import { bounds, mapLoops, move, SHAPES, scale, times } from './geometry.js';
+import { ai, isConfigured, thumbnailForAI } from './ai.js';
 import { readPSD } from './psd.js';
 import { play, setSounds, sounds } from './sound.js';
 import { receive, refuse } from './upload.js';
-import { $, ask, button, check, h, icon, iconButton, lang, menu, section, seg, select, setLang, store, t } from './ui.js';
+import { $, ask, button, check, fieldInput, h, icon, iconButton, lang, menu, section, seg, select, setLang, store, t } from './ui.js';
 
 const hex = (c) => '#' + c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('');
 const count = (n, k) => (lang === 'ar' ? `${t(k)}: ${n}` : `${n} ${n === 1 ? t(k).slice(0, -1) : t(k)}`);
@@ -28,7 +29,11 @@ class Engine {
       };
       this.#w.onerror = (e) => { const j = this.#job; this.#job = null; j?.no(new Error(e.message)); };
     }
-    return new Promise((ok, no) => { this.#job = { id: ++this.#n, ok, no, onStage }; this.#w.postMessage({ id: this.#n, cmd, args }); });
+    return new Promise((ok, no) => {
+      this.#job = { id: ++this.#n, ok, no, onStage };
+      const transfer = [], payload = copyForTransfer(args, transfer);
+      this.#w.postMessage({ id: this.#n, cmd, args: payload }, transfer);
+    });
   }
   cancel() {
     if (!this.#job) return;
@@ -37,9 +42,23 @@ class Engine {
     j.no(new DOMException('cancelled', 'AbortError'));
   }
 }
+function copyForTransfer(value, transfer) {
+  if (value instanceof ArrayBuffer) { const copy = value.slice(0); transfer.push(copy); return copy; }
+  if (ArrayBuffer.isView(value)) {
+    const copy = new value.constructor(value);
+    transfer.push(copy.buffer);
+    return copy;
+  }
+  if (Array.isArray(value)) return value.map((part) => copyForTransfer(part, transfer));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, copyForTransfer(part, transfer)]));
+  return value;
+}
 const engine = new Engine();
 const cancelled = (e) => e?.name === 'AbortError';
 const STAGE = { palette: 'sPalette', segments: 'sSegments', refine: 'sRefine', paths: 'sPaths', curves: 'sCurves' };
+const aiSettings = () => ({ provider: store.get('aiProvider', 'gemini'), apiKey: store.get('aiKey', ''), endpoint: store.get('aiEndpoint', '') });
+const traceCache = new WeakMap();
+let aiController = null, aiCleanupText = '', aiPromptText = '', aiBusy = false;
 
 /* ---------- state ---------- */
 
@@ -49,7 +68,7 @@ const S = {
   mode: store.get('mode', 'auto'), layer: 'vector', held: null, paths: false, split: 0.5,
   z: 1, x: 0, y: 0, editing: false, tool: 'pan', color: 0, base: null, undo: [], redo: [], edited: false,
   swatch: -1, sample: null, stale: false, auto: true, need: null, dir: null, load: 0,
-  tab: 'trace', grid: store.get('grid', true), theme: store.get('theme', 'dark'), size: store.get('size', 1.3), quiet: false, space: false, layTop: 0,
+  tab: 'trace', grid: store.get('grid', true), theme: store.get('theme', 'dark'), size: store.get('size', 1.3), quiet: false, space: false, layTop: 0, segRevision: 0,
 };
 const X = { format: 'svg', mode: 'stacked', stroke: true, dxf: 'splines', scale: 1, ...store.get('export', {}) };
 // The gap-closing outline grows with the image, or it would vanish when a large one is scaled to fit.
@@ -72,7 +91,7 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (e.hidden = true), 6000);
 }
 // How far the row on the start screen is at the start and the end of each stage.
-const REACH = { loading: [0.02, 0.05], analyzing: [0.05, 0.12], sPalette: [0.12, 0.2], sSegments: [0.2, 0.4], sRefine: [0.4, 0.75], sPaths: [0.75, 0.85], sCurves: [0.85, 0.99] };
+const REACH = { loading: [0.02, 0.05], analyzing: [0.05, 0.12], sPalette: [0.12, 0.2], sSegments: [0.2, 0.4], sRefine: [0.4, 0.75], sPaths: [0.75, 0.85], sCurves: [0.85, 0.99], updating: [0.2, 0.99] };
 let row = null; // the picture being opened from the start screen
 function busy(key, part) {
   if (row && !row.done) { if (key) { const [a, b] = REACH[key]; row.step(t(key), a + (b - a) * (part || 0)); } else { row.remove(); row = null; } }
@@ -116,6 +135,7 @@ async function decode(file) {
 
 function setImage(img) {
   clearTimeout(timer); // it would run on the new image
+  aiCleanupText = '';
   E.clear();
   Object.assign(S, { img, o: null, info: null, seg: null, vec: null, segCanvas: null, undo: [], redo: [], edited: false, editing: false, tool: 'pan', swatch: -1, stale: false, layer: 'bitmap', home: !!row, fresh: !!row, saved: null, tab: 'trace' });
   render(); fit();
@@ -125,6 +145,7 @@ function home(on) { S.home = on; if (on) $('toast').hidden = true; render(); if 
 async function load(file) {
   if (unsaved() && !(await ask(t('loseEdits'), t('discard')))) return;
   const id = ++S.load;
+  aiController?.abort();
   engine.cancel();
   row?.remove();
   row = $('empty').hidden ? null : receive(file);
@@ -143,7 +164,10 @@ async function load(file) {
     S.layer = 'vector';
     render(); resize(); fit();
     await process('segment');
-    if (id === S.load && S.vec && !S.stale) play('done');
+    if (id === S.load && S.vec && !S.stale) {
+      play('done');
+      if (store.get('aiAutoTune', false)) void runAITuning(id, '', true);
+    }
   } catch (e) { if (!cancelled(e)) { busy(null); toast(t('failed') + e.message); } }
 }
 
@@ -165,7 +189,15 @@ async function process(from) {
       S.base = { lab: seg.lab.slice(), colors: seg.colors.map((c) => c.slice()) };
       S.need = 'trace';
     }
-    S.vec = await engine.call('trace', [img.px, S.seg, o], stage);
+    const key = JSON.stringify([S.segRevision, o.alpha, o.background, o.aa, o.type, o.smooth, o.nodes, o.corners]);
+    let cache = traceCache.get(S.seg);
+    if (!cache) { cache = new Map(); traceCache.set(S.seg, cache); }
+    if (cache.has(key)) S.vec = structuredClone(cache.get(key));
+    else {
+      S.vec = await engine.call('trace', [img.px, S.seg, o], stage);
+      cache.set(key, structuredClone(S.vec));
+      if (cache.size > 2) cache.delete(cache.keys().next().value);
+    }
     S.need = null; S.stale = false;
     if (E.load(S.vec, exportOpts(S.vec))) toast(t('docKept'));
     if (row && !row.done) { const mine = row; mine.finish(() => { if (row === mine) row = null; if (S.home) home(false); }); }
@@ -177,15 +209,18 @@ async function process(from) {
 }
 let timer;
 function changed(from) {
+  aiController?.abort();
   if (S.need !== 'segment') S.need = from;
   S.stale = true;
   clearTimeout(timer);
-  if (S.auto) timer = setTimeout(() => process(from), 300);
-  else { engine.cancel(); busy(null); } // a running job no longer matches the settings
+  engine.cancel();
+  if (S.auto) { busy('updating'); timer = setTimeout(() => process(from), 120); }
+  else busy(null);
   render(false);
 }
 
 function setSeg(seg) {
+  S.segRevision++;
   S.seg = seg;
   const { w, h: hh, lab, colors } = seg, im = new ImageData(w, hh), u = new Uint32Array(im.data.buffer);
   const pal = Uint32Array.from(colors, (c) => ((c[3] << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0);
@@ -193,6 +228,85 @@ function setSeg(seg) {
   S.segCanvas = new OffscreenCanvas(w, hh);
   S.segCanvas.getContext('2d').putImageData(im, 0, 0);
   if (S.color >= colors.length) S.color = 0;
+}
+
+function currentTuning() {
+  const maxNoise = Math.min(5000, Math.ceil(S.img.w * S.img.h * 0.0001));
+  return {
+    colors: S.o.colorMode === 'fixed' ? S.o.palette.length : S.info.suggested,
+    smoothing: S.o.smooth, corners: S.o.corners,
+    noise: maxNoise ? Math.min(100, Math.round((S.o.minPixels / maxNoise) * 100)) : 0,
+  };
+}
+function applyAITuning(tuning) {
+  let colors = tuning.colors;
+  while (colors > 2 && !S.info.palettes[colors]) colors--;
+  const palette = S.info.palettes[colors];
+  if (palette) Object.assign(S.o, { colorMode: 'fixed', nColors: colors, palette: palette.map((color) => color.slice()) });
+  const maxNoise = Math.min(5000, Math.ceil(S.img.w * S.img.h * 0.0001));
+  Object.assign(S.o, {
+    smooth: tuning.smoothing, corners: tuning.corners,
+    minPixels: Math.round((tuning.noise / 100) * maxNoise),
+  });
+  S.swatch = -1;
+  changed('segment');
+  render();
+}
+async function runAITuning(imageId = S.load, prompt = '', silentMissingKey = false) {
+  if (!S.img || !S.o) return false;
+  if (!isConfigured(aiSettings())) { if (!silentMissingKey) toast(t('aiNoKey')); return false; }
+  aiController?.abort();
+  const controller = new AbortController();
+  aiController = controller;
+  aiBusy = true;
+  if ($('settingsWin').open) renderSettings();
+  try {
+    const thumbnail = await thumbnailForAI(S.img.canvas);
+    const tuning = prompt
+      ? await ai.promptToEdit(aiSettings(), prompt, currentTuning(), thumbnail, controller.signal)
+      : await ai.autoTune(aiSettings(), thumbnail, currentTuning(), controller.signal);
+    if (controller.signal.aborted || imageId !== S.load || !S.o) return false;
+    applyAITuning(tuning);
+    toast(t('aiTuned'));
+    return true;
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      console.info('AI tracing suggestion unavailable:', error.message);
+      toast(t('aiFallback'));
+    }
+    return false;
+  } finally {
+    if (aiController === controller) {
+      aiController = null; aiBusy = false;
+      if ($('settingsWin').open) renderSettings();
+    }
+  }
+}
+async function suggestAICleanup() {
+  if (!S.vec) { toast(t('aiNoImage')); return; }
+  if (!isConfigured(aiSettings())) { toast(t('aiNoKey')); return; }
+  aiController?.abort();
+  const controller = new AbortController();
+  aiController = controller;
+  aiBusy = true;
+  if ($('settingsWin').open) renderSettings();
+  try {
+    const rows = E.objects.slice(0, 80).map((o) => ({
+      id: String(o.id), name: o.name || o.text?.s || `${t('shape')} ${o.id}`,
+      color: o.color ? hex(o.color) : '',
+    }));
+    const result = await ai.suggestCleanup(aiSettings(), rows, controller.signal);
+    if (controller.signal.aborted) return;
+    aiCleanupText = JSON.stringify(result, null, 2);
+    renderSettings();
+  } catch (error) {
+    if (!controller.signal.aborted) { console.info('AI cleanup suggestion unavailable:', error.message); toast(t('aiFallback')); }
+  } finally {
+    if (aiController === controller) {
+      aiController = null; aiBusy = false;
+      if ($('settingsWin').open) renderSettings();
+    }
+  }
 }
 
 /* ---------- canvas ---------- */
@@ -712,6 +826,7 @@ function renderExport() {
 }
 const KEYS = [['selectTip2', 'V'], ['hand', 'H'], ['pen', 'P'], ['shape', 'S'], ['text', 'T'], ['node', 'A'], ['holdOriginal', 'B'], ['undo', 'Ctrl+Z'], ['redo', 'Ctrl+Y'], ['copy', 'Ctrl+D'], ['selectAll', 'Ctrl+A'], ['up', 'Ctrl+]'], ['lower', 'Ctrl+['], ['nudge', '← ↑ ↓ →'], ['open', 'Ctrl+O'], ['save', 'Ctrl+S'], ['export', 'Ctrl+E'], ['fitAll', 'Ctrl+0']];
 function renderSettings() {
+  const config = aiSettings(), provider = config.provider === 'openai' ? 'openai' : 'gemini';
   $('settingsBox').replaceChildren(
     h('div', { class: 'prop' }, h('span', {}, t('language')), seg('lang', [['ar', 'ar'], ['en', 'en']], lang, (v) => { setLang(v); applyLang(); })),
     h('div', { class: 'prop' }, h('span', {}, t('appearance')), seg('theme', [['dark', 'dark'], ['light', 'light']], S.theme, setTheme)),
@@ -719,15 +834,32 @@ function renderSettings() {
     check('showGrid', S.grid, setGrid),
     check('sounds', sounds, setSounds),
     check('updates', store.get('updates', true), setUpdates), h('p', { class: 'hint' }, t('updatesText')),
+    h('h3', {}, t('aiSettings')),
+    select('provider', [['gemini', 'gemini'], ['openai', 'openAiCompat']], provider, (value) => { store.set('aiProvider', value); renderSettings(); }),
+    fieldInput('apiKey', 'aiKey', { type: 'password', dir: 'ltr', value: config.apiKey, autocomplete: 'off', spellcheck: 'false', onchange: (e) => { store.set('aiKey', e.target.value.trim()); } }),
+    provider === 'openai' ? fieldInput('apiEndpoint', 'aiEndpoint', { type: 'url', dir: 'ltr', value: config.endpoint || 'https://api.openai.com/v1/chat/completions', autocomplete: 'off', onchange: (e) => store.set('aiEndpoint', e.target.value.trim()) }) : null,
+    h('p', { class: 'hint' }, t('apiKeyHint')),
+    check('autoTuneAI', store.get('aiAutoTune', false), (value) => { store.set('aiAutoTune', value); if (value && S.img) void runAITuning(); }),
+    aiBusy ? h('p', { class: 'hint', role: 'status' }, t('aiBusy')) : null,
+    button('autoTuneNow', t('autoTuneNow'), () => runAITuning(), { disabled: !S.img }),
+    button('aiCleanup', t('aiCleanup'), suggestAICleanup, { disabled: !S.vec }),
+    aiCleanupText ? h('pre', { id: 'aiCleanupOutput', dir: 'ltr', 'aria-live': 'polite' }, aiCleanupText) : null,
+    fieldInput('aiPrompt', 'aiPrompt', { type: 'text', dir: 'auto', value: aiPromptText, placeholder: t('aiPromptPlaceholder'), maxlength: 500, oninput: (e) => { aiPromptText = e.target.value; document.querySelector('[data-k="applyPrompt"]').disabled = !S.img || !aiPromptText.trim(); } }),
+    h('p', { class: 'hint' }, t('aiPromptHint')),
+    button('applyPrompt', t('applyPrompt'), () => runAITuning(S.load, aiPromptText), { disabled: !S.img || !aiPromptText.trim() }),
     h('h3', {}, t('shortcuts')), h('dl', {}, ...KEYS.map(([k, v]) => h('div', {}, h('dt', {}, t(k === 'selectTip2' ? 'select' : k)), h('dd', { dir: 'ltr' }, h('kbd', {}, v))))));
 }
 function setUpdates(v) { store.set('updates', v); $('newVersion').hidden = true; checkVersion(); }
-// Asks the website for the latest version number and sends nothing. Without a connection nothing is shown.
+// Requests public release metadata only. Without a connection no update notice is shown.
 async function checkVersion() {
   const mine = document.querySelector('meta[name=version]').content, plain = /^\d+\.\d+\.\d+$/;
   if (!store.get('updates', true) || !plain.test(mine)) return;
   try {
-    const { version } = await (await fetch('https://fury-vector.vercel.app/version.json', { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000) })).json();
+    const release = await (await fetch('https://api.github.com/repos/Gainopia/vector-ai/releases/latest', {
+      headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store', credentials: 'omit',
+      referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10000),
+    })).json();
+    const version = String(release.tag_name || '').replace(/^v/, '');
     if (!plain.test(version) || version === store.get('skipVersion', '') || version.localeCompare(mine, 'en', { numeric: true }) <= 0 || !store.get('updates', true)) return;
     $('newNumber').textContent = version; $('newVersion').hidden = false;
   } catch (e) { console.info('No version check:', e.message); }
@@ -745,7 +877,7 @@ addEventListener('resize', setSize);
 function setTheme(v) {
   S.theme = v; store.set('theme', v);
   document.documentElement.dataset.theme = v;
-  document.querySelector('meta[name=theme-color]').content = v === 'dark' ? '#1c1b1f' : '#ebe7e1';
+  document.querySelector('meta[name=theme-color]').content = v === 'dark' ? '#141218' : '#f7f2fa';
   $('btnTheme').replaceChildren(icon(v === 'dark' ? 'sun' : 'moon'));
   render();
 }

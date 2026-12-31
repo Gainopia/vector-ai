@@ -75,7 +75,7 @@ export function toPDF(vec, o) {
 }
 
 export function toEPS(vec, o) {
-  const c = ['%!PS-Adobe-3.0 EPSF-3.0', `%%BoundingBox: 0 0 ${vec.w} ${vec.h}`, '%%Creator: FURY Vector', '%%LanguageLevel: 2', '%%Pages: 1', '%%EndComments',
+  const c = ['%!PS-Adobe-3.0 EPSF-3.0', `%%BoundingBox: 0 0 ${vec.w} ${vec.h}`, '%%Creator: vector.ai', '%%LanguageLevel: 2', '%%Pages: 1', '%%EndComments',
     '/m{moveto}bind def /l{lineto}bind def /c{curveto}bind def /h{closepath}bind def', '%%Page: 1 1',
     `gsave 0 ${vec.h} translate 1 -1 scale 1 setlinejoin`];
   for (const s of opaque(layers(vec, o))) {

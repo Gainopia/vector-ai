@@ -16,7 +16,9 @@ static class Program
 {
     const string Origin = "http://localhost:47813/"; // fixed: saved profiles belong to the origin
     static readonly string Root = Path.Combine(AppContext.BaseDirectory, "wwwroot") + Path.DirectorySeparatorChar;
-    static readonly string Profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FURY Vector", "window");
+    static readonly string DataRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "vector.ai");
+    static string Profile = Path.Combine(DataRoot, "window");
+    static readonly string LegacyProfile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FURY Vector", "window");
     static readonly string Token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
     static readonly string[] Images = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".avif", ".svg", ".tif", ".tiff", ".ico", ".psd", ".jxr", ".wdp", ".heic"];
     static readonly string[] Outputs = [".svg", ".pdf", ".eps", ".ai", ".dxf", ".emf", ".png", ".jpg"];
@@ -27,20 +29,36 @@ static class Program
         var url = Origin + (args.Length > 0 && File.Exists(args[0]) ? "?f=" + Uri.EscapeDataString(Path.GetFullPath(args[0])) : "");
         using var mutex = new Mutex(true, "FuryVector.Server", out var first);
         if (!first) { OpenWindow(url)?.Dispose(); return; }
+        MigrateProfile();
 
         var listener = new HttpListener();
         listener.Prefixes.Add(Origin);
         try { listener.Start(); }
-        catch (HttpListenerException e) { MessageBox.Show($"FURY Vector could not start its local server.\n{e.Message}", "FURY Vector"); return; }
+        catch (HttpListenerException e) { MessageBox.Show($"vector.ai could not start its local server.\n{e.Message}", "vector.ai"); return; }
         _ = Accept(listener);
         _ = Task.Run(CleanTemp);
 
         if (args.Contains("--serve")) { Thread.Sleep(Timeout.Infinite); return; }
         using var window = OpenWindow(url);
-        if (window is null) { MessageBox.Show("Microsoft Edge or Google Chrome is required.", "FURY Vector"); return; }
+        if (window is null) { MessageBox.Show("Microsoft Edge or Google Chrome is required.", "vector.ai"); return; }
         window.WaitForExit();
         // The browser may restart itself or hand the window to another process, so its first process ending does not mean the window closed.
         for (var quiet = 0; quiet < 10; quiet = WindowOpen() ? 0 : quiet + 1) Thread.Sleep(1000);
+    }
+
+    static void MigrateProfile()
+    {
+        if (!Directory.Exists(LegacyProfile) || Directory.Exists(Profile)) return;
+        try
+        {
+            Directory.CreateDirectory(DataRoot);
+            Directory.Move(LegacyProfile, Profile);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Profile = LegacyProfile;
+            MessageBox.Show("vector.ai could not move the saved browser profile, so it will continue using the existing profile folder.", "vector.ai");
+        }
     }
 
     // Edge and Chrome hold this file open for as long as the profile is in use.
@@ -54,12 +72,14 @@ static class Program
     // Copies made by "open in default program". A week's grace, since they may hold edits made there.
     static void CleanTemp()
     {
-        foreach (var dir in new DirectoryInfo(Path.GetTempPath()).GetDirectories("FuryVector-*"))
-            try
-            {
-                if (dir.GetFiles().Append<FileSystemInfo>(dir).All(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-7))) dir.Delete(true);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still open elsewhere
+        var temp = new DirectoryInfo(Path.GetTempPath());
+        foreach (var pattern in new[] { "vector-ai-*", "FuryVector-*" })
+            foreach (var dir in temp.GetDirectories(pattern))
+                try
+                {
+                    if (dir.GetFiles().Append<FileSystemInfo>(dir).All(f => f.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-7))) dir.Delete(true);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still open elsewhere
     }
 
     static Process? OpenWindow(string url)
@@ -125,13 +145,13 @@ static class Program
                 }
                 break;
             case "/api/open" when Outputs.Contains(ext): // open the result in its default program
-                var dir = Directory.CreateTempSubdirectory("FuryVector-").FullName;
+                var dir = Directory.CreateTempSubdirectory("vector-ai-").FullName;
                 var file = Path.Combine(dir, Path.GetFileName(name));
                 await using (var target = File.Create(file)) await c.Request.InputStream.CopyToAsync(target);
                 Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })?.Dispose();
                 break;
             case "/api/download": // in the user's own browser, so the setup can close this window
-                Process.Start(new ProcessStartInfo("https://fury-vector.vercel.app/" + (name == "en" ? "en/" : "") + "download/") { UseShellExecute = true })?.Dispose();
+                Process.Start(new ProcessStartInfo("https://github.com/Gainopia/vector-ai/releases/latest") { UseShellExecute = true })?.Dispose();
                 break;
             case "/api/fonts":
                 await SendJson(c.Response, Fonts.SystemFontFamilies.Select(f => f.Source).Order());

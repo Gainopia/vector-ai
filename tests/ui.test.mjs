@@ -257,7 +257,7 @@ test('the chosen export format keeps its fill, so its name stays readable, under
 
 test('a newer version is offered once, and only when wanted', { skip, timeout: 30000 }, async () => {
   const r = await run(`const real = window.fetch, out = [], meta = document.querySelector('meta[name=version]'); let asked = 0, latest = '1.10.0'; meta.content = '1.9.0';
-    window.fetch = async (u, o) => { if (!String(u).endsWith('/version.json')) return real(u, o); asked++; if (!latest) throw new Error('offline'); return new Response(JSON.stringify({ version: latest })); };
+    window.fetch = async (u, o) => { if (!String(u).includes('api.github.com/repos/Gainopia/vector-ai/releases/latest')) return real(u, o); asked++; if (!latest) throw new Error('offline'); return new Response(JSON.stringify({ tag_name: latest ? 'v' + latest : '' })); };
     $('btnSettings').click();
     const turn = async (on) => { if (key('updates').checked !== on) key('updates').click(); await new Promise((r) => setTimeout(r, 50)); }, again = async (v) => { latest = v; await turn(false); await turn(true); return !$('newVersion').hidden; };
     out.push(await again('1.10.0'), $('newNumber').textContent, await again('1.9.0'), await again('1.8.9'), await again(null), await again('<b>9</b>'));

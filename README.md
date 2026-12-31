@@ -1,62 +1,66 @@
-# FURY Vector
+# vector.ai
 
-A free Windows app that turns logos and artwork into clean, editable vectors. It runs on your own computer: no upload, no account, no internet connection needed.
-
-**[Download](https://fury-vector.vercel.app/en/download/)** · [Website](https://fury-vector.vercel.app/en/) · [العربية](https://fury-vector.vercel.app/) · [Support the app](https://buymeacoffee.com/bP6C1Kj)
+**vector.ai** is a free Windows app that turns logos and artwork into clean, editable vectors. Tracing runs locally: no image upload, account, or internet connection is needed unless you choose an AI-assisted feature.
 
 ![The original pixels on the left of the line, the vector on the right](docs/compare.webp)
 
-## What it does
+## Features
 
-- Traces PNG, JPG, WebP, BMP, GIF, TIFF and PSD images, and finds the right settings by itself.
-- Compares the result with the original under a line you can drag.
-- Edits the drawing: points, colors, strokes, layers, shapes, pen, and joining or cutting shapes.
+- Traces PNG, JPG, WebP, BMP, GIF, TIFF and PSD images with automatic or adjustable settings.
+- Compares the result with the original under a draggable divider.
+- Edits points, colors, strokes, layers, shapes, text, and joins or cuts shapes.
 - Adds text in any font on your computer, Arabic included, as vector shapes.
 - Exports SVG, PDF, EPS, AI, DXF, EMF, PNG and JPG.
-- Converts many images one after another.
-- Works in English and Arabic, light and dark.
-- Tells you when there is a new version. For this it asks the website for the latest version number and nothing else. You can turn it off in Settings.
+- Converts multiple images in a batch.
+- Supports English and Arabic (RTL), light and dark themes, and saved tracing profiles.
+- Optionally checks GitHub Releases for updates. It requests release metadata only; your images stay on your computer.
+- Optionally uses a configured AI API for tracing suggestions, cleanup suggestions, and prompt-to-edit. AI is off unless enabled and configured.
 
 ![The points of a shape, ready to move](docs/points.webp)
 
-It works best on logos and artwork with clear colors. Photographs convert too, but soft gradients come out rougher.
+Logos and artwork with clear colors give the best results. Photographs convert too, but soft gradients come out rougher.
+
+## Optional AI API key
+
+Open **Settings → AI**, choose Gemini (the default) or an OpenAI-compatible provider, and enter your API key. The key is stored only in this app's local browser profile (`localStorage`); it is not included in the repository or sent to GitHub. OpenAI-compatible providers also need their chat-completions endpoint.
+
+Turn on **Auto-Tune with AI** to request tracing suggestions for new images. AI requests send a thumbnail no larger than 512 pixels to the provider you selected. The cleanup and prompt helpers send only the layer summary or prompt needed for that request. Requests are optional and time-limited. If no key is configured or a request fails, local tracing continues with its normal automatic settings. Review the provider's privacy and API-key policies before enabling AI.
 
 ## Install
 
 You need 64-bit Windows 10 (version 1809 or later) or Windows 11, with Edge or Chrome.
 
-Windows shows a warning when you open the setup file, because it is not digitally signed yet. Choose **More info**, then **Run anyway**.
+Windows may show a warning when opening the setup file because it is not digitally signed. Choose **More info**, then **Run anyway**.
 
-## Build it
+## Build and test
 
-You need the .NET 10 SDK and Node.js. The interface tests also need Edge, and the setup file needs Inno Setup 6.
+You need the .NET 10 SDK and Node.js. The interface tests also need Edge, and building the Windows installer needs Inno Setup 6.
 
-```
+```sh
 node --test
 dotnet publish -c Release --self-contained false -o dist
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-The last line makes `installer\FURY-Vector-Setup.exe`.
+The last command makes `installer\vector.ai-Setup.exe`. No JavaScript or npm packages are used.
 
-## How the code is laid out
+## Code layout
 
-| File | What it does |
+| File | Purpose |
 | --- | --- |
-| `wwwroot/engine.js` | The vector engine: finds the shapes and fits long curves and sharp corners |
-| `wwwroot/refine.js`, `worker.js` | High-accuracy mode, on all processor cores |
+| `wwwroot/engine.js` | Local vector engine: color segmentation and shared-boundary Bezier shapes |
+| `wwwroot/refine.js`, `worker.js` | High-accuracy tracing and worker pool |
+| `wwwroot/ai.js` | Optional AI provider requests and strict output validation |
 | `wwwroot/export.js` | SVG, PDF, EPS, AI, DXF and EMF writers |
-| `wwwroot/edit.js`, `geometry.js` | The editable drawing: selection, undo, pen, shapes, points, joining and cutting |
-| `wwwroot/app.js`, `ui.js`, `text.js` | The interface and its words in both languages |
-| `wwwroot/upload.js`, `sound.js`, `psd.js` | The drop zone, the sounds, and PSD reading |
-| `Program.cs` | The Windows host: opens the window, reads more image types, turns text into outlines |
-
-No JavaScript packages are used.
+| `wwwroot/edit.js`, `geometry.js` | Editable drawing tools, selection, undo, pen, shapes, points and booleans |
+| `wwwroot/app.js`, `ui.js`, `text.js` | App state, interface, and English/Arabic labels |
+| `wwwroot/upload.js`, `sound.js`, `psd.js` | File drop zone, sounds, and PSD reading |
+| `Program.cs` | Windows host, image decoding, text outlines, and opening saved exports |
 
 ## Rights
 
-Copyright © 2026 FURY Devs. All rights reserved. The code is here to read; it has no open-source license yet, so please ask before you reuse it.
+Copyright © 2026 Gainopia. All rights reserved. The code is here to read; it has no open-source license yet, so please ask before you reuse it.
 
 Parts by others, under the MIT License: icons from [Heroicons](https://github.com/tailwindlabs/heroicons) (Tailwind Labs, Inc.), a loader by kennyotsu (kotsu), and a drop zone from [Transitions.dev](https://transitions.dev/). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-FURY Vector is an independent work. It contains no code or assets from Vector Magic.
+vector.ai is an independent work. It contains no code or assets from Vector Magic.

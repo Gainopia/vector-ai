@@ -1,4 +1,4 @@
-# Makes FURY-Vector-Setup.exe. The .NET files come from this computer and are packed in, so the other computer needs nothing installed first.
+# Makes vector.ai-Setup.exe. The .NET files come from this computer and are packed in, so the other computer needs nothing installed first.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot; $out = "$root\obj\setup"; $net = "$env:ProgramFiles\dotnet"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }

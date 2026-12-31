@@ -1,11 +1,11 @@
-﻿; Builds installer\FURY-Vector-Setup.exe. Run build.ps1, which prepares obj\setup first.
+﻿; Builds installer\vector.ai-Setup.exe. Run build.ps1, which prepares obj\setup first.
 [Setup]
 AppId={{6C0E7B52-3C0F-4E0B-9C55-7D1D3C9E2A41}
-AppName=FURY Vector
+AppName=vector.ai
 AppVersion={#Version}
-AppPublisher=FURY
+AppPublisher=Gainopia
 VersionInfoVersion={#Version}
-DefaultDirName={autopf}\FURY Vector
+DefaultDirName={autopf}\vector.ai
 DisableProgramGroupPage=yes
 DisableDirPage=no
 ; For this user only, so no administrator password is needed.
@@ -15,12 +15,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 AppMutex=FuryVector.Server
 SetupIconFile=..\icon.ico
-UninstallDisplayIcon={app}\FURY Vector.exe
+UninstallDisplayIcon={app}\vector.ai.exe
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=.
-OutputBaseFilename=FURY-Vector-Setup
+OutputBaseFilename=vector.ai-Setup
 
 [Languages]
 Name: "ar"; MessagesFile: "compiler:Languages\Arabic.isl"
@@ -37,21 +37,25 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm
 ; Files of an older version.
 Type: filesandordirs; Name: "{app}\wwwroot"
 Type: filesandordirs; Name: "{app}\dotnet"
+Type: files; Name: "{app}\FURY Vector.*"
 
 [Files]
 Source: "..\obj\setup\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\FURY Vector"; Filename: "{app}\FURY Vector.exe"
-Name: "{autodesktop}\FURY Vector"; Filename: "{app}\FURY Vector.exe"; Tasks: desktopicon
+Name: "{autoprograms}\vector.ai"; Filename: "{app}\vector.ai.exe"
+Name: "{autodesktop}\vector.ai"; Filename: "{app}\vector.ai.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\FURY Vector.exe"; Description: "{cm:LaunchProgram,FURY Vector}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\vector.ai.exe"; Description: "{cm:LaunchProgram,vector.ai}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 begin
   if (Step = usPostUninstall) and not UninstallSilent then
-    if DirExists(ExpandConstant('{localappdata}\FURY Vector\window')) and (MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+    if (DirExists(ExpandConstant('{localappdata}\vector.ai')) or DirExists(ExpandConstant('{localappdata}\FURY Vector'))) and (MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+    begin
+      DelTree(ExpandConstant('{localappdata}\vector.ai'), True, True, True);
       DelTree(ExpandConstant('{localappdata}\FURY Vector'), True, True, True);
+    end;
 end;

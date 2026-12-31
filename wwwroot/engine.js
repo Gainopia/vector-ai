@@ -1,4 +1,4 @@
-// FURY Vector engine: bitmap -> segmentation -> shared-boundary Bezier shapes.
+// vector.ai engine: bitmap -> segmentation -> shared-boundary Bezier shapes.
 // Pure functions, no DOM: used by the worker, the page (editing tools) and the node tests.
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
