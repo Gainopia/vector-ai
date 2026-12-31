@@ -49,15 +49,14 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 The last command makes `installer\vector-ai-Setup.exe`. No JavaScript or npm packages are used.
 
-To build downloadable Windows, Android, and macOS installers, push a version tag such as `v1.2.0`:
+To build downloadable Windows and Android artifacts, push a version tag such as `v1.2.0`:
 
 ```sh
 git tag v1.2.0
 git push origin v1.2.0
 ```
 
-The Release workflow attaches `vector-ai-Setup.exe`, `vector-ai.apk`, and `vector-ai-macos.zip`. To rerun it manually, use **Actions → Release → Run workflow** and enter an existing `v*` tag.
-The Android APK is a debug build for direct installation; the macOS app is ad-hoc signed and not notarized.
+The Release workflow currently builds and attaches the Windows installer `vector-ai-Setup.exe` and Android APK `vector-ai.apk` only; `.github/workflows/release.yml` has no native macOS build job. macOS is available as a PWA, as described in [Install and run](#install-and-run). The Android APK is a debug build for direct installation. To rerun the workflow manually, use **Actions → Release → Run workflow** and enter an existing `v*` tag.
 
 ## Code layout
 
@@ -75,7 +74,7 @@ The Android APK is a debug build for direct installation; the macOS app is ad-ho
 
 ## Rights
 
-Copyright © 2026 Gainopia. All rights reserved. The code is here to read; it has no open-source license yet, so please ask before you reuse it.
+Copyright © 2026 Gainopia. All rights reserved. See [LICENSE](LICENSE) for the terms governing Gainopia's code.
 
 Parts by others, under the MIT License: icons from [Heroicons](https://github.com/tailwindlabs/heroicons) (Tailwind Labs, Inc.), a loader by kennyotsu (kotsu), and a drop zone from [Transitions.dev](https://transitions.dev/). See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
