@@ -1,8 +1,9 @@
 import { canvasBlob, makeCanvas } from './canvas.js';
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+const GEMINI_API_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-const TIMEOUT_MS = 9000;
+const TIMEOUT_MS = 20000;
+const MODEL_CACHE_MS = 10 * 60 * 1000;
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 
 function exactKeys(value, keys) {
@@ -44,9 +45,12 @@ export async function thumbnailForAI(source) {
 }
 
 function parseResponse(data, provider) {
-  const text = provider === 'gemini'
+  const rawText = provider === 'gemini'
     ? data?.candidates?.[0]?.content?.parts?.map((part) => part.text || '').join('')
     : data?.choices?.[0]?.message?.content;
+  const text = typeof rawText === 'string'
+    ? rawText.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, '$1').trim()
+    : rawText;
   if (typeof text !== 'string' || !text.trim()) throw new Error('The AI provider returned no JSON response.');
   try { return JSON.parse(text); } catch { throw new Error('The AI provider returned invalid JSON.'); }
 }
@@ -60,32 +64,83 @@ function safeEndpoint(raw) {
 }
 
 export function createAI(fetchImpl = fetch) {
+  let modelCache = null;
+  let modelCacheApiKey = null;
+  let modelCacheExpiresAt = 0;
+
+  async function discoverModels(apiKey, signal) {
+    if (modelCache && modelCacheApiKey === apiKey && Date.now() < modelCacheExpiresAt) return modelCache;
+    const response = await fetchImpl(GEMINI_API_URL, {
+      method: 'GET',
+      headers: { 'x-goog-api-key': apiKey },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal,
+    });
+    if (!response.ok) throw new Error(`Gemini model discovery failed (${response.status}).`);
+    const data = await response.json();
+    const models = (Array.isArray(data?.models) ? data.models : [])
+      .filter((model) => Array.isArray(model.supportedGenerationMethods)
+        && model.supportedGenerationMethods.includes('generateContent')
+        && typeof model.name === 'string')
+      .map((model) => model.name.replace(/^models\//, ''))
+      .filter(Boolean)
+      .map((name, index) => ({ name, index, preference: /flash/i.test(name) ? 0 : /pro/i.test(name) ? 1 : 2 }))
+      .sort((a, b) => a.preference - b.preference || a.index - b.index)
+      .map(({ name }) => name);
+    if (!models.length) throw new Error('No Gemini models are available for generateContent.');
+    modelCache = models;
+    modelCacheApiKey = apiKey;
+    modelCacheExpiresAt = Date.now() + MODEL_CACHE_MS;
+    return modelCache;
+  }
+
+  function invalidateModelCache() {
+    modelCache = null;
+    modelCacheApiKey = null;
+    modelCacheExpiresAt = 0;
+  }
+
   async function request(config, instruction, content, image, signal) {
     if (!isConfigured(config)) throw new Error('No AI API key is configured.');
     const provider = config.provider === 'openai' ? 'openai' : 'gemini';
-    const endpoint = provider === 'gemini' ? GEMINI_URL : safeEndpoint(config.endpoint);
+    const endpoint = provider === 'openai' ? safeEndpoint(config.endpoint) : null;
     const controller = new AbortController();
     const abort = () => controller.abort(signal?.reason);
     if (signal?.aborted) abort();
     else signal?.addEventListener('abort', abort, { once: true });
     const timeout = setTimeout(() => controller.abort(new DOMException('AI request timed out.', 'TimeoutError')), TIMEOUT_MS);
     const headers = { 'Content-Type': 'application/json' };
-    let body;
-    if (provider === 'gemini') {
-      headers['x-goog-api-key'] = config.apiKey.trim();
-      const parts = [{ text: `${instruction}\n\n${content}` }];
-      if (image) parts.push({ inline_data: { mime_type: image.mime, data: image.data } });
-      body = { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } };
-    } else {
-      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-      const userContent = [{ type: 'text', text: `${instruction}\n\n${content}` }];
-      if (image) userContent.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data}` } });
-      body = { model: config.model || 'gpt-4o-mini', response_format: { type: 'json_object' }, temperature: 0.1, messages: [{ role: 'user', content: userContent }] };
-    }
     try {
-      const response = await fetchImpl(endpoint, {
+      let model;
+      let body;
+      if (provider === 'gemini') {
+        headers['x-goog-api-key'] = config.apiKey.trim();
+        const configuredModel = typeof config.model === 'string'
+          ? config.model.trim().replace(/^models\//, '')
+          : '';
+        model = configuredModel || (await discoverModels(config.apiKey.trim(), controller.signal))[0];
+        const parts = [{ text: `${instruction}\n\n${content}` }];
+        if (image) parts.push({ inline_data: { mime_type: image.mime, data: image.data } });
+        body = { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } };
+      } else {
+        headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+        const userContent = [{ type: 'text', text: `${instruction}\n\n${content}` }];
+        if (image) userContent.push({ type: 'image_url', image_url: { url: `data:${image.mime};base64,${image.data}` } });
+        body = { model: config.model || 'gpt-4o-mini', response_format: { type: 'json_object' }, temperature: 0.1, messages: [{ role: 'user', content: userContent }] };
+      }
+      const send = (targetModel) => fetchImpl(provider === 'gemini'
+        ? `${GEMINI_API_URL}/${encodeURIComponent(targetModel)}:generateContent`
+        : endpoint, {
         method: 'POST', headers, body: JSON.stringify(body), credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal,
       });
+      let response = await send(model);
+      if (provider === 'gemini' && response.status === 404) {
+        invalidateModelCache();
+        const fallbackModels = await discoverModels(config.apiKey.trim(), controller.signal);
+        const fallback = fallbackModels.find((candidate) => candidate !== model);
+        if (fallback) response = await send(fallback);
+      }
       if (!response.ok) throw new Error(`AI provider request failed (${response.status}).`);
       return parseResponse(await response.json(), provider);
     } finally {
