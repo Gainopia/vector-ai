@@ -49,6 +49,16 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1
 
 The last command makes `installer\vector-ai-Setup.exe`. No JavaScript or npm packages are used.
 
+To build downloadable Windows, Android, and macOS installers, push a version tag such as `v1.2.0`:
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+The Release workflow attaches `vector-ai-Setup.exe`, `vector-ai.apk`, and `vector-ai-macos.zip`. To rerun it manually, use **Actions → Release → Run workflow** and enter an existing `v*` tag.
+The Android APK is a debug build for direct installation; the macOS app is ad-hoc signed and not notarized.
+
 ## Code layout
 
 | File | Purpose |

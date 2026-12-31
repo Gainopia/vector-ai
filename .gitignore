@@ -1,6 +1,10 @@
 bin/
 obj/
 dist/
+/build/
+/android/.gradle/
+/android/app/build/
+/android/local.properties
 *.exe
 *.zip
 # The website and the posts live outside this repository.

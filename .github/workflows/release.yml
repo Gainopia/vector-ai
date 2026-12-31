@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build and publish (for example v1.2.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Verify build tools
+        shell: pwsh
+        run: |
+          dotnet --version
+          if ((dotnet --version) -notlike '10.*') { throw '.NET 10 SDK is required' }
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            throw 'Inno Setup 6 compiler was not found'
+          }
+      - name: Publish .NET app
+        run: dotnet publish -c Release --self-contained false -o dist
+      - name: Build Windows installer
+        shell: pwsh
+        run: ./installer/build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: installer/vector-ai-Setup.exe
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-35
+            build-tools;35.0.0
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build Android APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+      - name: Prepare release APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk vector-ai.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: vector-ai.apk
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - name: Build macOS app bundle
+        shell: bash
+        run: |
+          app="build/vector-ai.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          cp macos/Info.plist "$app/Contents/Info.plist"
+          cp -R wwwroot "$app/Contents/Resources/wwwroot"
+          swiftc -O -framework Cocoa -framework WebKit -framework Network \
+            macos/main.swift -o "$app/Contents/MacOS/vector-ai"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" vector-ai-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-app
+          path: vector-ai-macos.zip
+          if-no-files-found: error
+
+  publish-release:
+    needs:
+      - build-windows
+      - build-android
+      - build-macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-app
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: |
+            artifacts/vector-ai-Setup.exe
+            artifacts/vector-ai.apk
+            artifacts/vector-ai-macos.zip
