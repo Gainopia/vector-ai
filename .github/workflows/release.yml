@@ -74,34 +74,10 @@ jobs:
           path: vector-ai.apk
           if-no-files-found: error
 
-  build-macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_tag || github.ref }}
-      - name: Build macOS app bundle
-        shell: bash
-        run: |
-          app="build/vector-ai.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp macos/Info.plist "$app/Contents/Info.plist"
-          cp -R wwwroot "$app/Contents/Resources/wwwroot"
-          swiftc -O -parse-as-library -framework Cocoa -framework WebKit -framework Network \
-            macos/main.swift -o "$app/Contents/MacOS/vector-ai"
-          codesign --force --deep --sign - "$app"
-          ditto -c -k --sequesterRsrc --keepParent "$app" vector-ai-macos.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macos-app
-          path: vector-ai-macos.zip
-          if-no-files-found: error
-
   publish-release:
     needs:
       - build-windows
       - build-android
-      - build-macos
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -114,14 +90,9 @@ jobs:
         with:
           name: android-apk
           path: artifacts
-      - uses: actions/download-artifact@v4
-        with:
-          name: macos-app
-          path: artifacts
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: |
             artifacts/vector-ai-Setup.exe
             artifacts/vector-ai.apk
-            artifacts/vector-ai-macos.zip
