@@ -87,7 +87,7 @@ jobs:
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp macos/Info.plist "$app/Contents/Info.plist"
           cp -R wwwroot "$app/Contents/Resources/wwwroot"
-          swiftc -O -framework Cocoa -framework WebKit -framework Network \
+          swiftc -O -parse-as-library -framework Cocoa -framework WebKit -framework Network \
             macos/main.swift -o "$app/Contents/MacOS/vector-ai"
           codesign --force --deep --sign - "$app"
           ditto -c -k --sequesterRsrc --keepParent "$app" vector-ai-macos.zip

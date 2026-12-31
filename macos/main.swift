@@ -74,11 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
-    let application = NSApplication.shared
-    let delegate = AppDelegate()
-    application.delegate = delegate
-    application.run()
-
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -88,7 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             decisionHandler(.cancel)
             return
         }
-        if url.scheme == "http", url.host == "127.0.0.1", url.port == Self.localPort {
+        if url.scheme == "http",
+           url.host == "127.0.0.1",
+           let port = url.port,
+           port == Int(Self.localPort) {
             decisionHandler(.allow)
             return
         }
@@ -170,8 +168,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private func respond(to request: Data, on connection: NWConnection) {
         guard
             let header = String(data: request, encoding: .utf8),
-            let requestLine = header.components(separatedBy: "\r\n").first,
-            let requestParts = requestLine.split(separator: " "),
+            let requestLine = header.components(separatedBy: "\r\n").first
+        else {
+            send(status: "400 Bad Request", type: "text/plain", body: Data(), on: connection)
+            return
+        }
+
+        let requestParts = requestLine.split(separator: " ")
+        guard
             requestParts.count >= 2,
             requestParts[0] == "GET",
             let encodedPath = String(requestParts[1]).components(separatedBy: "?").first,
@@ -220,5 +224,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         var response = Data("HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n\r\n".utf8)
         response.append(body)
         connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+}
+
+@main
+struct VectorAIApplication {
+    static func main() {
+        let application = NSApplication.shared
+        let delegate = AppDelegate()
+        application.delegate = delegate
+        application.run()
     }
 }
