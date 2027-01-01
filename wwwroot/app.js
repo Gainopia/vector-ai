@@ -2,7 +2,7 @@ import { Editor, ink, pathOf } from './edit.js';
 import { defaults, fill, zap } from './engine.js';
 import { FORMATS, layers, svgPath } from './export.js';
 import { bounds, mapLoops, move, SHAPES, scale, times } from './geometry.js';
-import { ai, isConfigured, thumbnailForAI } from './ai.js';
+import { ai, isConfigured, safeAIErrorDetail, thumbnailForAI } from './ai.js';
 import { browserFonts, canvasBlob, downloadBlob, makeCanvas, renderText } from './canvas.js';
 import { readPSD } from './psd.js';
 import { play, setSounds, sounds } from './sound.js';
@@ -91,6 +91,10 @@ function toast(msg) {
   e.textContent = msg; e.hidden = false;
   e.hidePopover(); e.showPopover(); // above an open window
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (e.hidden = true), 6000);
+}
+function aiFailureToast(error) {
+  const detail = safeAIErrorDetail(error, aiSettings().apiKey);
+  toast(detail ? `${t('aiFallback')} (${detail})` : t('aiFallback'));
 }
 // How far the row on the start screen is at the start and the end of each stage.
 const REACH = { loading: [0.02, 0.05], analyzing: [0.05, 0.12], sPalette: [0.12, 0.2], sSegments: [0.2, 0.4], sRefine: [0.4, 0.75], sPaths: [0.75, 0.85], sCurves: [0.85, 0.99], updating: [0.2, 0.99] };
@@ -289,7 +293,7 @@ async function runAITuning(imageId = S.load, prompt = '', silentMissingKey = fal
   } catch (error) {
     if (!controller.signal.aborted) {
       console.info('AI tracing suggestion unavailable:', error.message);
-      toast(t('aiFallback'));
+      aiFailureToast(error);
     }
     return false;
   } finally {
@@ -317,7 +321,7 @@ async function suggestAICleanup() {
     aiCleanupText = JSON.stringify(result, null, 2);
     renderSettings();
   } catch (error) {
-    if (!controller.signal.aborted) { console.info('AI cleanup suggestion unavailable:', error.message); toast(t('aiFallback')); }
+    if (!controller.signal.aborted) { console.info('AI cleanup suggestion unavailable:', error.message); aiFailureToast(error); }
   } finally {
     if (aiController === controller) {
       aiController = null; aiBusy = false;
@@ -889,7 +893,10 @@ function renderExport() {
 const KEYS = [['selectTip2', 'V'], ['hand', 'H'], ['pen', 'P'], ['shape', 'S'], ['text', 'T'], ['node', 'A'], ['holdOriginal', 'B'], ['undo', 'Ctrl+Z'], ['redo', 'Ctrl+Y'], ['copy', 'Ctrl+D'], ['selectAll', 'Ctrl+A'], ['up', 'Ctrl+]'], ['lower', 'Ctrl+['], ['nudge', '← ↑ ↓ →'], ['open', 'Ctrl+O'], ['save', 'Ctrl+S'], ['export', 'Ctrl+E'], ['fitAll', 'Ctrl+0']];
 function renderSettings() {
   const config = aiSettings(), provider = config.provider === 'openai' ? 'openai' : 'gemini';
-  $('settingsBox').replaceChildren(
+  const shortcutList = h('dl', {}, ...KEYS.map(([k, v]) => h('div', {},
+    h('dt', {}, t(k === 'selectTip2' ? 'select' : k)),
+    h('dd', { dir: 'ltr' }, h('kbd', {}, v)))));
+  const children = [
     h('div', { class: 'prop' }, h('span', {}, t('language')), seg('lang', [['ar', 'ar'], ['en', 'en']], lang, (v) => { setLang(v); applyLang(); })),
     h('div', { class: 'prop' }, h('span', {}, t('appearance')), seg('theme', [['dark', 'dark'], ['light', 'light']], S.theme, setTheme)),
     h('div', { class: 'prop wide' }, h('span', {}, t('uiSize')), seg('size', [[1, 'sizeS'], [1.15, 'sizeM'], [1.3, 'sizeL'], [1.5, 'sizeXL']], S.size, (v) => { S.size = v; store.set('size', v); setSize(); renderSettings(); resize(); if (S.img) fit(); })),
@@ -910,7 +917,9 @@ function renderSettings() {
     fieldInput('aiPrompt', 'aiPrompt', { type: 'text', dir: 'auto', value: aiPromptText, placeholder: t('aiPromptPlaceholder'), maxlength: 500, oninput: (e) => { aiPromptText = e.target.value; document.querySelector('[data-k="applyPrompt"]').disabled = !S.img || !aiPromptText.trim(); } }),
     h('p', { class: 'hint' }, t('aiPromptHint')),
     button('applyPrompt', t('applyPrompt'), () => runAITuning(S.load, aiPromptText), { disabled: !S.img || !aiPromptText.trim() }),
-    h('h3', {}, t('shortcuts')), h('dl', {}, ...KEYS.map(([k, v]) => h('div', {}, h('dt', {}, t(k === 'selectTip2' ? 'select' : k)), h('dd', { dir: 'ltr' }, h('kbd', {}, v))))));
+    h('h3', {}, t('shortcuts')), shortcutList,
+  ];
+  $('settingsBox').replaceChildren(...children.filter((child) => child !== null && child !== undefined));
 }
 function setUpdates(v) { store.set('updates', v); $('newVersion').hidden = true; checkVersion(); }
 let currentUpdate = null;

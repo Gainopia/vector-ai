@@ -25,6 +25,14 @@ export function isConfigured(config) {
   return typeof config?.apiKey === 'string' && config.apiKey.trim().length > 0;
 }
 
+export function safeAIErrorDetail(error, apiKey) {
+  let detail = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  detail = detail.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (key) detail = detail.split(key).join('[redacted]');
+  return detail.slice(0, 160);
+}
+
 export async function thumbnailForAI(source) {
   const width = source.width, height = source.height;
   if (!width || !height) throw new Error('Cannot create an AI thumbnail from an empty image.');

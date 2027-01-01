@@ -81,6 +81,11 @@ test('the start screen leaves by itself after six seconds', { skip, timeout: 300
   assert.equal(early, true); assert.ok(late > 5900 && late < 10000, `${late} ms`);
 });
 
+test('settings omit absent optional controls instead of rendering null', { skip, timeout: 30000 }, async () => {
+  const text = await run(`$('btnSettings').click(); await until('settings window', () => $('settingsWin').open); return $('settingsBox').innerText;`);
+  assert.ok(!text.split(/\s+/).includes('null'), text);
+});
+
 test('a second image opens in Basic mode', { skip, timeout: 30000 }, async () => {
   await run(`drop(await image('one.png', 80)); await ready(80); key('m:basic').click(); drop(await image('two.png', 100)); await ready(100);`);
 });

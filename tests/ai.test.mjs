@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAI, isConfigured, normalizeTuning, thumbnailForAI } from '../wwwroot/ai.js';
+import { createAI, isConfigured, normalizeTuning, safeAIErrorDetail, thumbnailForAI } from '../wwwroot/ai.js';
 
 const settings = { provider: 'gemini', apiKey: 'test-key' };
 const ok = (payload) => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] }) });
@@ -16,6 +16,12 @@ test('AI tracing settings are strict and bounded', () => {
   assert.deepEqual(normalizeTuning({ colors: 8, smoothing: 40, corners: true, noise: 12 }), { colors: 8, smoothing: 40, corners: true, noise: 12 });
   assert.throws(() => normalizeTuning({ colors: 25, smoothing: 40, corners: true, noise: 12 }), /safe limits/);
   assert.throws(() => normalizeTuning({ colors: 8, smoothing: 40, corners: true, noise: 12, command: 'run' }), /Invalid/);
+});
+
+test('AI error details are safe to show without leaking the key or control characters', () => {
+  assert.equal(safeAIErrorDetail(new Error('Gemini failed (403).\ntest-key'), 'test-key'), 'Gemini failed (403). [redacted]');
+  assert.equal(safeAIErrorDetail('request failed', ''), 'request failed');
+  assert.equal(safeAIErrorDetail(new Error('x'.repeat(200))), 'x'.repeat(160));
 });
 
 test('AI thumbnails are resized to at most 512 pixels', async () => {
